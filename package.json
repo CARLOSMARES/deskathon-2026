@@ -1,0 +1,14 @@
+{
+  "name": "deskathon-2026",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @deskathon/web",
+    "dev:api": "python apps/api/app.py",
+    "build": "npm run build --workspace @deskathon/web",
+    "preview": "npm run preview --workspace @deskathon/web"
+  }
+}
