@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
+import { t } from "../i18n.js";
 import "leaflet/dist/leaflet.css";
 
 let googleMapsScriptPromise = null;
@@ -19,13 +20,10 @@ const DARK_MAP_STYLE = [
 ];
 
 const LIGHT_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const DARK_TILES = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
 const LIGHT_TILE_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
-const DARK_TILE_ATTRIBUTION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>';
 
-function loadGoogleMapsApi(apiKey) {
+function loadGoogleMapsApi(apiKey, language) {
   if (!apiKey) return Promise.reject(new Error("Missing Google Maps API key"));
   if (typeof window !== "undefined" && window.google?.maps) {
     return Promise.resolve(window.google.maps);
@@ -47,7 +45,7 @@ function loadGoogleMapsApi(apiKey) {
     }
 
     const script = document.createElement("script");
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&language=es`;
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&language=${language}`;
     script.async = true;
     script.defer = true;
     script.dataset.vozmapsGmaps = "1";
@@ -120,6 +118,8 @@ export default function InteractiveMap({
   theme = "light",
   geoStatus = "demo",
   onUseMyLocation,
+  language = "es",
+  compact = false,
 }) {
   const isDark = theme === "dark";
   const [mapsStatus, setMapsStatus] = useState(
@@ -146,8 +146,6 @@ export default function InteractiveMap({
   onSelectRef.current = onSelectPlace;
   const originRef = useRef(origin);
   originRef.current = origin;
-  const isDarkRef = useRef(isDark);
-  isDarkRef.current = isDark;
 
   // Inicializar Google Maps cuando hay API key.
   useEffect(() => {
@@ -157,7 +155,7 @@ export default function InteractiveMap({
     }
 
     let cancelled = false;
-    loadGoogleMapsApi(googleMapsApiKey)
+    loadGoogleMapsApi(googleMapsApiKey, language)
       .then((maps) => {
         if (cancelled || !mapContainerRef.current) return;
 
@@ -180,7 +178,7 @@ export default function InteractiveMap({
     return () => {
       cancelled = true;
     };
-  }, [googleMapsApiKey, origin.lat, origin.lng]);
+  }, [googleMapsApiKey, language, origin.lat, origin.lng]);
 
   // Estilo visual de Google Maps según el tema.
   useEffect(() => {
@@ -200,16 +198,13 @@ export default function InteractiveMap({
       attributionControl: true,
     });
 
-    leafletTileRef.current = L.tileLayer(
-      isDarkRef.current ? DARK_TILES : LIGHT_TILES,
-      {
-        maxZoom: 19,
-        attribution: isDarkRef.current ? DARK_TILE_ATTRIBUTION : LIGHT_TILE_ATTRIBUTION,
-      },
-    ).addTo(map);
+    leafletTileRef.current = L.tileLayer(LIGHT_TILES, {
+      maxZoom: 19,
+      attribution: LIGHT_TILE_ATTRIBUTION,
+    }).addTo(map);
 
     leafletMapRef.current = map;
-    setTimeout(() => map.invalidateSize(), 0);
+    const invalidateTimer = setTimeout(() => map.invalidateSize(), 0);
 
     let observer = null;
     if (typeof ResizeObserver !== "undefined" && leafletContainerRef.current) {
@@ -218,6 +213,7 @@ export default function InteractiveMap({
     }
 
     return () => {
+      clearTimeout(invalidateTimer);
       if (observer) observer.disconnect();
       map.remove();
       leafletMapRef.current = null;
@@ -248,19 +244,19 @@ export default function InteractiveMap({
     };
   }, [mapsStatus]);
 
-  // Actualizar tiles de Leaflet según el tema.
+  // Keep the no-key OpenStreetMap fallback available in both themes.
   useEffect(() => {
     const map = leafletMapRef.current;
     if (mapsStatus !== "leaflet" || !map) return;
     if (leafletTileRef.current) {
       map.removeLayer(leafletTileRef.current);
     }
-    leafletTileRef.current = L.tileLayer(isDark ? DARK_TILES : LIGHT_TILES, {
+    leafletTileRef.current = L.tileLayer(LIGHT_TILES, {
       maxZoom: 19,
-      attribution: isDark ? DARK_TILE_ATTRIBUTION : LIGHT_TILE_ATTRIBUTION,
+      attribution: LIGHT_TILE_ATTRIBUTION,
     }).addTo(map);
     leafletTileRef.current.bringToBack();
-  }, [mapsStatus, isDark]);
+  }, [mapsStatus]);
 
   // Google Maps: marcador del usuario y pines de lugares.
   useEffect(() => {
@@ -274,7 +270,9 @@ export default function InteractiveMap({
       userMarkerRef.current = new maps.Marker({
         position: originLatLng,
         map,
-        title: origin.label || "Tu ubicación",
+        title: origin.isLiveGps
+          ? t(language, "map.livePosition")
+          : t(language, "map.demoPosition"),
         zIndex: 999,
         icon: {
           path: maps.SymbolPath.CIRCLE,
@@ -332,6 +330,7 @@ export default function InteractiveMap({
     }
   }, [
     mapsStatus,
+    language,
     origin.lat,
     origin.lng,
     origin.label,
@@ -351,7 +350,9 @@ export default function InteractiveMap({
     if (!leafletUserMarkerRef.current) {
       leafletUserMarkerRef.current = L.marker(originLatLng, {
         icon: createUserIcon(),
-        title: origin.label || "Tu ubicación",
+        title: origin.isLiveGps
+          ? t(language, "map.livePosition")
+          : t(language, "map.demoPosition"),
         zIndexOffset: 1000,
       }).addTo(map);
     } else {
@@ -396,6 +397,7 @@ export default function InteractiveMap({
     }
   }, [
     mapsStatus,
+    language,
     origin.lat,
     origin.lng,
     origin.label,
@@ -492,23 +494,26 @@ export default function InteractiveMap({
 
     const marker = placeMarkersRef.current.get(selectedPlaceId);
     const place = places.find((p) => p.id === selectedPlaceId);
-    if (!marker || !place || isNavigating) {
+    if (!marker || !place || isNavigating || compact) {
       infoWindowRef.current.close();
       return;
     }
 
     infoWindowRef.current.setContent(placePopupHtml(place));
     infoWindowRef.current.open({ anchor: marker, map: mapInstanceRef.current });
-  }, [mapsStatus, places, selectedPlaceId, isNavigating]);
+  }, [mapsStatus, places, selectedPlaceId, isNavigating, compact]);
 
   // Leaflet: abrir popup del lugar seleccionado.
   useEffect(() => {
     if (mapsStatus !== "leaflet") return;
     const marker = leafletPlaceMarkersRef.current.get(selectedPlaceId);
-    if (marker) {
-      marker.openPopup();
+    if (!marker) return;
+    if (isNavigating || compact) {
+      marker.closePopup();
+      return;
     }
-  }, [mapsStatus, places, selectedPlaceId]);
+    marker.openPopup();
+  }, [mapsStatus, places, selectedPlaceId, isNavigating, compact]);
 
   const selectedPlace = places.find((p) => p.id === selectedPlaceId) || null;
 
@@ -527,60 +532,62 @@ export default function InteractiveMap({
   }
 
   return (
-    <div className="map-panel">
-      <div className="map-panel__header">
+    <div className={`map-panel ${compact ? "map-panel--compact" : ""}`}>
+      {!compact ? <div className="map-panel__header">
         <div>
-          <h3>{mapsStatus === "google" ? "Google Maps en vivo" : "Mapa de tu ubicación"}</h3>
+          <h3>{mapsStatus === "google" ? t(language, "map.google") : t(language, "map.location")}</h3>
           <span className="map-panel__subtitle">
-            {origin.isLiveGps ? "📡 GPS en vivo · " : "🧪 Ubicación demo · "}
+            {origin.isLiveGps ? `${t(language, "map.gps")} · ` : `${t(language, "map.demo")} · `}
             {origin.lat.toFixed(5)}, {origin.lng.toFixed(5)} · {places.length}{" "}
-            {places.length === 1 ? "lugar" : "lugares"}
+            {places.length === 1 ? t(language, "map.place") : t(language, "map.places")}
           </span>
         </div>
-        <div className="map-controls" aria-label="Controles del mapa">
+        <div className="map-controls" aria-label={t(language, "map.controls")}>
           {!origin.isLiveGps ? (
             <button
               type="button"
               onClick={onUseMyLocation}
               disabled={geoStatus === "loading" || !onUseMyLocation}
-              title="Usar mi ubicación real"
+              title={t(language, "location.use")}
             >
-              {geoStatus === "loading" ? "Ubicando..." : "📡 Usar mi ubicación"}
+              {geoStatus === "loading"
+                ? t(language, "map.locating")
+                : `📡 ${t(language, "location.use")}`}
             </button>
           ) : null}
-          <button type="button" onClick={handleRecenterMap} title="Centrar en tu ubicación">
-            📍 Mi punto
+          <button type="button" onClick={handleRecenterMap} title={t(language, "map.center")}>
+            📍 {t(language, "map.myPoint")}
           </button>
         </div>
-      </div>
+      </div> : null}
 
       <div
         ref={mapContainerRef}
         className={`gmap-container ${mapsStatus === "google" ? "" : "is-hidden"}`}
-        aria-label="Mapa de Google Maps con lugares cercanos y ruta"
+        aria-label={t(language, "map.googleAria")}
       />
       <div
         ref={leafletContainerRef}
         className={`leaflet-map ${mapsStatus === "leaflet" ? "" : "is-hidden"}`}
-        aria-label="Mapa de tu ubicación con lugares cercanos y ruta"
+        aria-label={t(language, "map.aria")}
       />
 
-      {selectedPlace ? (
+      {!compact && selectedPlace ? (
         <div className="map-selected-bar">
           <div>
             <strong>{selectedPlace.name}</strong> · {selectedPlace.distance_m} m ({selectedPlace.walk_minutes} min)
           </div>
           {onStartRoute ? (
             <button type="button" className="btn-link-action" onClick={() => onStartRoute(selectedPlace)}>
-              🧭 Trazar ruta aquí
+            🧭 {t(language, "map.routeHere")}
             </button>
           ) : null}
         </div>
-      ) : (
+      ) : !compact ? (
         <div className="map-selected-bar is-muted">
-          Toca cualquier pin del mapa o una tarjeta para trazar la ruta.
+          {t(language, "map.selectHint")}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

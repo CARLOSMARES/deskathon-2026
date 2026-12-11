@@ -16,6 +16,17 @@ CATEGORIES = {
     "gas": {"label": "Gasolinera", "icon": "⛽", "color": "#7c3aed"},
 }
 
+ENGLISH_CATEGORY_LABELS = {
+    "all": "All nearby",
+    "pharmacy": "Pharmacy",
+    "cafe": "Cafe",
+    "restaurant": "Food",
+    "hospital": "Healthcare",
+    "atm": "ATM",
+    "supermarket": "Store",
+    "gas": "Gas station",
+}
+
 CATEGORY_NEARBY_TYPES = {
     "all": ["pharmacy", "cafe", "restaurant", "atm", "supermarket", "hospital", "gas_station"],
     "pharmacy": ["pharmacy", "drugstore"],
@@ -108,7 +119,13 @@ def _post_places(endpoint: str, body: dict, timeout: int = 10) -> list[dict] | N
         return None
 
 
-def _normalize_google_place(raw: dict, origin_lat: float, origin_lng: float, fallback_category: str) -> dict | None:
+def _normalize_google_place(
+    raw: dict,
+    origin_lat: float,
+    origin_lng: float,
+    fallback_category: str,
+    language: str = "es",
+) -> dict | None:
     loc = raw.get("location") or {}
     p_lat = loc.get("latitude")
     p_lng = loc.get("longitude")
@@ -123,7 +140,15 @@ def _normalize_google_place(raw: dict, origin_lat: float, origin_lng: float, fal
     cat_meta = CATEGORIES[ui_category]
     display_name = (raw.get("displayName") or {}).get("text") or "Lugar cercano"
     primary_label = (raw.get("primaryTypeDisplayName") or {}).get("text")
-    address = raw.get("shortFormattedAddress") or raw.get("formattedAddress") or "Dirección disponible en Google Maps"
+    address = (
+        raw.get("shortFormattedAddress")
+        or raw.get("formattedAddress")
+        or (
+            "Address available in Google Maps"
+            if language.split("-")[0] != "es"
+            else "Dirección disponible en Google Maps"
+        )
+    )
 
     dist = distance_meters(origin_lat, origin_lng, float(p_lat), float(p_lng))
     walk_minutes = max(1, round(dist / 78))
@@ -136,16 +161,31 @@ def _normalize_google_place(raw: dict, origin_lat: float, origin_lng: float, fal
     rating = raw.get("rating")
     rating_count = raw.get("userRatingCount")
     price_level = PRICE_LEVEL_MAP.get(raw.get("priceLevel"), "")
+    if language.split("-")[0] != "es" and raw.get("priceLevel") == "PRICE_LEVEL_FREE":
+        price_level = "Free"
 
-    default_reason = f"A {dist} metros de tu ubicación"
+    default_reason = (
+        f"{dist} meters from your location"
+        if language.split("-")[0] != "es"
+        else f"A {dist} metros de tu ubicación"
+    )
     if rating and rating_count:
-        default_reason = f"Calificación {rating}★ ({rating_count} reseñas) a {walk_minutes} min caminando."
+        default_reason = (
+            f"Rated {rating}★ ({rating_count} reviews), {walk_minutes} min walk."
+            if language.split("-")[0] != "es"
+            else f"Calificación {rating}★ ({rating_count} reseñas) a {walk_minutes} min caminando."
+        )
 
     return {
         "id": raw.get("id") or f"gm-{p_lat}-{p_lng}",
         "name": display_name,
         "category": ui_category,
-        "category_label": primary_label or cat_meta["label"],
+        "category_label": primary_label
+        or (
+            ENGLISH_CATEGORY_LABELS.get(ui_category, "Nearby place")
+            if language.split("-")[0] != "es"
+            else cat_meta["label"]
+        ),
         "category_icon": cat_meta["icon"],
         "category_color": cat_meta["color"],
         "address": address,
@@ -153,7 +193,7 @@ def _normalize_google_place(raw: dict, origin_lat: float, origin_lng: float, fal
         "lng": round(float(p_lng), 6),
         "distance_m": dist,
         "walk_minutes": walk_minutes,
-        "rating": rating if rating is not None else "Nuevo",
+        "rating": rating if rating is not None else ("Nuevo" if language.split("-")[0] == "es" else "New"),
         "rating_count": rating_count or 0,
         "open_now": bool(open_now),
         "price_level": price_level,
@@ -162,7 +202,13 @@ def _normalize_google_place(raw: dict, origin_lat: float, origin_lng: float, fal
     }
 
 
-def search_nearby_by_category(lat: float, lng: float, category: str = "all", radius_m: int = 1500) -> list[dict] | None:
+def search_nearby_by_category(
+    lat: float,
+    lng: float,
+    category: str = "all",
+    radius_m: int = 1500,
+    language: str = "es",
+) -> list[dict] | None:
     """Consulta Places API (New) `searchNearby` para filtros rápidos por categoría."""
     included_types = CATEGORY_NEARBY_TYPES.get(category, CATEGORY_NEARBY_TYPES["all"])
     raw_places = _post_places(
@@ -171,7 +217,7 @@ def search_nearby_by_category(lat: float, lng: float, category: str = "all", rad
             "includedTypes": included_types,
             "maxResultCount": 8,
             "rankPreference": "DISTANCE",
-            "languageCode": "es",
+            "languageCode": language,
             "locationRestriction": {
                 "circle": {
                     "center": {"latitude": lat, "longitude": lng},
@@ -186,13 +232,18 @@ def search_nearby_by_category(lat: float, lng: float, category: str = "all", rad
     normalized = [
         item
         for raw in raw_places
-        if (item := _normalize_google_place(raw, lat, lng, category)) is not None
+        if (item := _normalize_google_place(raw, lat, lng, category, language)) is not None
     ]
     normalized.sort(key=lambda item: item["distance_m"])
     return normalized[:6]
 
 
-def search_places_for_intent(lat: float, lng: float, intent: dict) -> list[dict] | None:
+def search_places_for_intent(
+    lat: float,
+    lng: float,
+    intent: dict,
+    language: str = "es",
+) -> list[dict] | None:
     """
     Busca lugares reales usando Google Places API (New):
     1. Usa `searchText` con `locationBias` y preferencias extraídas por Gemini.
@@ -208,7 +259,7 @@ def search_places_for_intent(lat: float, lng: float, intent: dict) -> list[dict]
 
     body = {
         "textQuery": search_text,
-        "languageCode": "es",
+        "languageCode": language,
         "maxResultCount": 8,
         "rankPreference": rank_by,
         "locationBias": {
@@ -240,7 +291,7 @@ def search_places_for_intent(lat: float, lng: float, intent: dict) -> list[dict]
                 "includedTypes": place_types[:5],
                 "maxResultCount": 6,
                 "rankPreference": "DISTANCE",
-                "languageCode": "es",
+                "languageCode": language,
                 "locationRestriction": {
                     "circle": {
                         "center": {"latitude": lat, "longitude": lng},
@@ -253,7 +304,7 @@ def search_places_for_intent(lat: float, lng: float, intent: dict) -> list[dict]
     normalized = [
         item
         for raw in raw_places
-        if (item := _normalize_google_place(raw, lat, lng, category)) is not None
+        if (item := _normalize_google_place(raw, lat, lng, category, language)) is not None
     ]
 
     if rank_by == "DISTANCE":

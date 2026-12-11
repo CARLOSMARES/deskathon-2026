@@ -1,12 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { t } from "../i18n.js";
 import { buildSmartSuggestions } from "../utils/smartSearch.js";
-
-const KIND_LABEL = {
-  intelligent: "Inteligente",
-  category: "Categoría",
-  place: "Lugar cercano",
-  modifier: "Filtro",
-};
 
 export default function SmartSearchBar({
   value,
@@ -17,6 +11,7 @@ export default function SmartSearchBar({
   isListening,
   isRecognitionSupported,
   places = [],
+  language = "es",
 }) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -29,8 +24,8 @@ export default function SmartSearchBar({
   }, [value]);
 
   const { interpretation, suggestions } = useMemo(
-    () => buildSmartSuggestions(debouncedValue, places),
-    [debouncedValue, places],
+    () => buildSmartSuggestions(debouncedValue, places, language),
+    [debouncedValue, language, places],
   );
 
   const showPanel = open && value.trim().length >= 2 && !isListening;
@@ -128,8 +123,8 @@ export default function SmartSearchBar({
             }}
             onFocus={() => setOpen(true)}
             onKeyDown={handleKeyDown}
-            placeholder="Ej. «farmacia abierta cerca» o «café con wifi»"
-            aria-label="Busca lugares con lenguaje natural"
+            placeholder={t(language, "search.placeholder")}
+            aria-label={t(language, "search.label")}
             autoComplete="off"
             role="combobox"
             aria-autocomplete="list"
@@ -144,8 +139,8 @@ export default function SmartSearchBar({
               type="button"
               className="voice-input-clear"
               onClick={() => onChange("")}
-              aria-label="Borrar texto"
-              title="Borrar texto"
+              aria-label={t(language, "search.clear")}
+              title={t(language, "search.clear")}
             >
               ✕
             </button>
@@ -159,22 +154,26 @@ export default function SmartSearchBar({
               onOpenVoice();
             }}
             disabled={isLoading || !isRecognitionSupported}
-            aria-label="Abrir asistente de voz"
-            title={isRecognitionSupported ? "Hablar" : "Micrófono no disponible"}
+            aria-label={t(language, "search.voiceOpen")}
+            title={isRecognitionSupported
+              ? t(language, "search.speak")
+              : t(language, "search.micUnavailable")}
           >
             🎙️
           </button>
         </div>
 
         <button type="submit" disabled={isLoading || isListening || !value.trim()}>
-          {isLoading ? "Buscando..." : "Buscar"}
+          {isLoading
+            ? t(language, "search.searching")
+            : t(language, "search.submit")}
         </button>
       </form>
 
       {showPanel ? (
         <div className="smart-search__panel" role="listbox" id="smart-search-listbox">
           <div className="smart-search__head">
-            <span className="smart-search__spark">✨ Búsqueda inteligente</span>
+            <span className="smart-search__spark">{t(language, "search.smart")}</span>
             <span className="smart-search__interpretation">{interpretation}</span>
           </div>
 
@@ -199,13 +198,13 @@ export default function SmartSearchBar({
                   <small>{suggestion.hint}</small>
                 </span>
                 <span className={`smart-suggestion__kind smart-suggestion__kind--${suggestion.kind}`}>
-                  {KIND_LABEL[suggestion.kind] || ""}
+                  {t(language, `search.kind.${suggestion.kind}`)}
                 </span>
               </button>
             ))
           ) : (
             <p className="smart-search__empty">
-              Escribe una categoría o lo que necesitas, por ejemplo “farmacia abierta”.
+              {t(language, "search.empty")}
             </p>
           )}
         </div>

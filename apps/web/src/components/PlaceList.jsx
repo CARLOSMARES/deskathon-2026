@@ -1,3 +1,5 @@
+import { t } from "../i18n.js";
+
 function PlaceSkeleton() {
   return (
     <div className="place-skeleton" aria-hidden="true">
@@ -23,11 +25,12 @@ export default function PlaceList({
   onSpeakPlace,
   onStartRoute,
   isLoading,
+  language = "es",
 }) {
   if (isLoading) {
     return (
-      <div className="places-panel" aria-busy="true" aria-label="Buscando lugares cercanos">
-        <p className="places-panel__loading-label">Buscando las mejores opciones cerca de ti...</p>
+      <div className="places-panel" aria-busy="true" aria-label={t(language, "places.searching")}>
+        <p className="places-panel__loading-label">{t(language, "places.loading")}</p>
         {Array.from({ length: 4 }).map((_, index) => (
           <PlaceSkeleton key={index} />
         ))}
@@ -42,23 +45,23 @@ export default function PlaceList({
           <span className="places-empty__icon" aria-hidden="true">
             🗺️
           </span>
-          <strong>No encontramos lugares en esta categoría</strong>
-          <p>Prueba preguntando algo distinto con tu voz o elige «Todo cercano».</p>
+          <strong>{t(language, "places.empty.title")}</strong>
+          <p>{t(language, "places.empty.body")}</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="places-panel" aria-label="Lugares encontrados">
+    <div className="places-panel" aria-label={t(language, "places.label")}>
       <div className="places-panel__header">
         <div>
-          <span className="section-eyebrow">Cerca de ti</span>
-          <h2 className="section-title">Lugares encontrados</h2>
+          <span className="section-eyebrow">{t(language, "places.near")}</span>
+          <h2 className="section-title">{t(language, "places.title")}</h2>
         </div>
         <span className="places-panel__badge">{places.length}</span>
       </div>
-      <p className="places-panel__count">Ordenados por cercanía · distancia y tiempo a pie</p>
+      <p className="places-panel__count">{t(language, "places.order")}</p>
 
       {places.map((place, index) => {
         const isSelected = place.id === selectedPlaceId;
@@ -75,20 +78,20 @@ export default function PlaceList({
                   className="category-pill"
                   style={{ "--cat-color": place.category_color || "#2563eb" }}
                 >
-                  {place.category_icon} {place.category_label}
+                  {place.category_icon} {t(language, `category.${place.category}`)}
                 </span>
-                {index === 0 ? <span className="nearest-pill">Más cercano</span> : null}
+                  {index === 0 ? <span className="nearest-pill">{t(language, "places.nearest")}</span> : null}
               </div>
               <span className={`open-pill ${place.open_now ? "is-open" : "is-closed"}`}>
-                {place.open_now ? "Abierto ahora" : "Cerrado"}
+                {place.open_now ? t(language, "places.open") : t(language, "places.closed")}
               </span>
             </div>
 
             <h3>{place.name}</h3>
 
             <div className="place-card__stats">
-              <span className="stat-chip">📍 A {place.distance_m} m</span>
-              <span className="stat-chip">🚶 {place.walk_minutes} min</span>
+              <span className="stat-chip">📍 {t(language, "places.distance", { distance: place.distance_m })}</span>
+              <span className="stat-chip">🚶 {t(language, "places.minutes", { minutes: place.walk_minutes })}</span>
               <span className="stat-chip">★ {place.rating}</span>
               {place.price_level ? <span className="stat-chip">{place.price_level}</span> : null}
             </div>
@@ -97,7 +100,7 @@ export default function PlaceList({
 
             {place.reason ? (
               <p className="place-card__reason">
-                <strong>Recomendado:</strong> {place.reason}
+                <strong>{t(language, "places.recommended")}</strong> {place.reason}
               </p>
             ) : null}
 
@@ -107,14 +110,14 @@ export default function PlaceList({
                 className="btn-secondary"
                 onClick={() => onSpeakPlace(place)}
               >
-                🔊 Escuchar
+                {t(language, "places.listen")}
               </button>
               <button
                 type="button"
                 className="btn-primary"
                 onClick={() => onStartRoute(place)}
               >
-                🧭 Cómo llegar
+                {t(language, "places.directions")}
               </button>
             </div>
           </article>

@@ -5,6 +5,7 @@ export function getProjectName() {
 export const API_ENDPOINTS = {
   HEALTH: "/api/health",
   CONFIG: "/api/config",
+  TRANSLATIONS: "/api/translations",
   VOICE_SEARCH: "/api/voice-search",
   VOICE_AUDIO: "/api/voice-audio",
   NEARBY_PLACES: "/api/places/nearby",
@@ -170,6 +171,29 @@ const DEMO_PLACE_TEMPLATES = [
   },
 ];
 
+const ENGLISH_DEMO_REASONS = {
+  "place-pharmacy-1": "Open 24 hours with quick service close to your current location.",
+  "place-pharmacy-2": "Affordable prices with a doctor's office next door.",
+  "place-cafe-1": "A quiet atmosphere with comfortable tables, outlets, and reliable Wi-Fi.",
+  "place-cafe-2": "Great coffee to go when you need something quick and affordable.",
+  "place-food-1": "Generous, affordable home-style food.",
+  "place-food-2": "A popular local spot with quick service and affordable prices.",
+  "place-atm-1": "A well-lit area with three ATMs available around the clock.",
+  "place-hospital-1": "General medical care and minor urgent care without an appointment.",
+  "place-super-1": "Nearby for water, basic groceries, or a quick snack.",
+  "place-gas-1": "Open 24 hours with a convenience store and tire services.",
+};
+
+const ENGLISH_CATEGORY_LABELS = {
+  pharmacy: "Pharmacy",
+  cafe: "Cafe",
+  restaurant: "Food",
+  hospital: "Healthcare",
+  atm: "ATM",
+  supermarket: "Store",
+  gas: "Gas station",
+};
+
 export function calculateDistanceMeters(lat1, lng1, lat2, lng2) {
   const R = 6371000;
   const toRad = (deg) => (deg * Math.PI) / 180;
@@ -182,7 +206,8 @@ export function calculateDistanceMeters(lat1, lng1, lat2, lng2) {
   return Math.round(R * c);
 }
 
-export function generateNearbyDemoPlaces(origin = DEFAULT_LOCATION) {
+export function generateNearbyDemoPlaces(origin = DEFAULT_LOCATION, language = "es") {
+  const isSpanish = String(language).toLowerCase().startsWith("es");
   const baseLat = Number(origin?.lat ?? DEFAULT_LOCATION.lat);
   const baseLng = Number(origin?.lng ?? DEFAULT_LOCATION.lng);
 
@@ -197,7 +222,9 @@ export function generateNearbyDemoPlaces(origin = DEFAULT_LOCATION) {
       id: tpl.id,
       name: tpl.name,
       category: tpl.category,
-      category_label: categoryMeta.label,
+      category_label: isSpanish
+        ? categoryMeta.label
+        : ENGLISH_CATEGORY_LABELS[tpl.category] || "Nearby place",
       category_icon: categoryMeta.icon,
       category_color: categoryMeta.color,
       address: tpl.address,
@@ -209,7 +236,7 @@ export function generateNearbyDemoPlaces(origin = DEFAULT_LOCATION) {
       open_now: tpl.open_now,
       price_level: tpl.price_level,
       tags: tpl.tags,
-      reason: tpl.reason,
+      reason: isSpanish ? tpl.reason : ENGLISH_DEMO_REASONS[tpl.id] || tpl.reason,
     };
   }).sort((a, b) => a.distance_m - b.distance_m);
 }
@@ -222,19 +249,20 @@ function normalizeText(value = "") {
 }
 
 const CATEGORY_HINTS = [
-  { category: "pharmacy", terms: ["farmacia", "medicina", "medicamento", "pastilla", "jarabe", "receta"] },
-  { category: "cafe", terms: ["cafe", "cafeteria", "capuchino", "latte", "wifi", "trabajar", "postre"] },
-  { category: "restaurant", terms: ["comer", "comida", "hambre", "tacos", "restaurante", "cenar", "desayuno", "almuerzo", "fonda"] },
-  { category: "atm", terms: ["cajero", "dinero", "efectivo", "banco", "retirar"] },
-  { category: "hospital", terms: ["hospital", "clinica", "doctor", "medico", "urgencias", "emergencia", "enfermo"] },
-  { category: "supermarket", terms: ["tienda", "super", "supermercado", "agua", "abarrotes", "comprar"] },
-  { category: "gas", terms: ["gasolina", "gasolinera", "combustible", "tanque", "llanta"] },
+  { category: "pharmacy", terms: ["farmacia", "medicina", "medicamento", "pastilla", "jarabe", "receta", "pharmacy", "medicine", "drugstore"] },
+  { category: "cafe", terms: ["cafe", "cafeteria", "capuchino", "latte", "wifi", "trabajar", "postre", "coffee", "tea"] },
+  { category: "restaurant", terms: ["comer", "comida", "hambre", "tacos", "restaurante", "cenar", "desayuno", "almuerzo", "fonda", "food", "restaurant", "eat", "dinner", "lunch"] },
+  { category: "atm", terms: ["cajero", "dinero", "efectivo", "banco", "retirar", "atm", "cash", "bank"] },
+  { category: "hospital", terms: ["hospital", "clinica", "doctor", "medico", "urgencias", "emergencia", "enfermo", "clinic", "medical", "health"] },
+  { category: "supermarket", terms: ["tienda", "super", "supermercado", "agua", "abarrotes", "comprar", "store", "supermarket", "grocery", "shop"] },
+  { category: "gas", terms: ["gasolina", "gasolinera", "combustible", "tanque", "llanta", "gas station", "fuel"] },
 ];
 
-export function simulateVoiceSearch(query = "", origin = DEFAULT_LOCATION) {
+export function simulateVoiceSearch(query = "", origin = DEFAULT_LOCATION, language = "es") {
+  const isSpanish = String(language).toLowerCase().startsWith("es");
   const cleanQuery = query.trim();
   const normalized = normalizeText(cleanQuery);
-  const allPlaces = generateNearbyDemoPlaces(origin);
+  const allPlaces = generateNearbyDemoPlaces(origin, language);
 
   let detectedCategory = "all";
   for (const hint of CATEGORY_HINTS) {
@@ -244,8 +272,17 @@ export function simulateVoiceSearch(query = "", origin = DEFAULT_LOCATION) {
     }
   }
 
-  const wantsOpen = normalized.includes("abiert") || normalized.includes("24") || normalized.includes("ahora");
-  const wantsCheap = normalized.includes("barat") || normalized.includes("economic");
+  const wantsOpen =
+    normalized.includes("abiert") ||
+    normalized.includes("24") ||
+    normalized.includes("ahora") ||
+    normalized.includes("open") ||
+    normalized.includes("now");
+  const wantsCheap =
+    normalized.includes("barat") ||
+    normalized.includes("economic") ||
+    normalized.includes("cheap") ||
+    normalized.includes("affordable");
 
   let matched = allPlaces;
   if (detectedCategory !== "all") {
@@ -272,13 +309,21 @@ export function simulateVoiceSearch(query = "", origin = DEFAULT_LOCATION) {
 
   const top = matched.slice(0, 5);
   const first = top[0];
-  const categoryLabel = PLACE_CATEGORIES[detectedCategory]?.label?.toLowerCase() || "lugares";
+  const categoryLabel = isSpanish
+    ? PLACE_CATEGORIES[detectedCategory]?.label?.toLowerCase() || "lugares"
+    : (ENGLISH_CATEGORY_LABELS[detectedCategory] || "places").toLowerCase();
 
-  const assistant_reply = first
+  const assistant_reply = first && !isSpanish
+    ? `I found ${top.length} ${top.length === 1 ? "option" : "options"} nearby${
+        detectedCategory !== "all" ? ` in ${categoryLabel}` : ""
+      }. The closest is ${first.name}, ${first.distance_m} meters away (about a ${first.walk_minutes}-minute walk).`
+    : first
     ? `Encontré ${top.length} ${top.length === 1 ? "opción" : "opciones"} cerca de ti${
         detectedCategory !== "all" ? ` en ${categoryLabel}` : ""
       }. La más cercana es ${first.name}, a ${first.distance_m} metros (unos ${first.walk_minutes} minutos caminando).`
-    : "No encontré lugares exactos para esa búsqueda, pero te muestro las opciones más cercanas disponibles.";
+    : !isSpanish
+      ? "I couldn't find an exact match, but here are the closest places available."
+      : "No encontré lugares exactos para esa búsqueda, pero te muestro las opciones más cercanas disponibles.";
 
   return {
     query: cleanQuery,

@@ -54,6 +54,7 @@ def compute_google_route(
     dest_lat: float,
     dest_lng: float,
     travel_mode: str = "WALK",
+    language: str = "es",
 ) -> dict | None:
     """Calcula la ruta paso a paso usando Google Routes API v2."""
     api_key = os.environ.get("GOOGLE_MAPS_API_KEY", "").strip()
@@ -66,7 +67,7 @@ def compute_google_route(
         "origin": {"location": {"latLng": {"latitude": origin_lat, "longitude": origin_lng}}},
         "destination": {"location": {"latLng": {"latitude": dest_lat, "longitude": dest_lng}}},
         "travelMode": mode,
-        "languageCode": "es",
+        "languageCode": language,
         "units": "METRIC",
     }
 
@@ -123,7 +124,12 @@ def compute_google_route(
         nav = step.get("navigationInstruction") or {}
         start_ll = (step.get("startLocation") or {}).get("latLng") or {}
         end_ll = (step.get("endLocation") or {}).get("latLng") or {}
-        instruction = (nav.get("instructions") or "").strip() or "Continúa por la ruta marcada"
+        fallback_instruction = (
+            "Continue along the marked route"
+            if language.split("-")[0] != "es"
+            else "Continúa por la ruta marcada"
+        )
+        instruction = (nav.get("instructions") or "").strip() or fallback_instruction
         steps.append(
             {
                 "index": idx,
@@ -142,7 +148,11 @@ def compute_google_route(
         steps.append(
             {
                 "index": 0,
-                "instruction": "Dirígete hacia tu destino siguiendo la ruta marcada en el mapa.",
+                "instruction": (
+                    "Head toward your destination along the marked route."
+                    if language.split("-")[0] != "es"
+                    else "Dirígete hacia tu destino siguiendo la ruta marcada en el mapa."
+                ),
                 "maneuver": "DEPART",
                 "distance_m": total_distance_m,
                 "duration_seconds": duration_seconds,
@@ -170,6 +180,7 @@ def compute_fallback_route(
     dest_lat: float,
     dest_lng: float,
     travel_mode: str = "WALK",
+    language: str = "es",
 ) -> dict:
     """Ruta aproximada de respaldo si Google Routes API no está disponible."""
     mode = travel_mode.upper() if travel_mode and travel_mode.upper() in SUPPORTED_TRAVEL_MODES else "WALK"
@@ -192,7 +203,11 @@ def compute_fallback_route(
         "steps": [
             {
                 "index": 0,
-                "instruction": f"Dirígete hacia el destino siguiendo la línea marcada ({total_distance_m} m).",
+                "instruction": (
+                    f"Head toward your destination along the marked route ({total_distance_m} m)."
+                    if language.split("-")[0] != "es"
+                    else f"Dirígete hacia el destino siguiendo la línea marcada ({total_distance_m} m)."
+                ),
                 "maneuver": "DEPART",
                 "distance_m": total_distance_m,
                 "duration_seconds": duration_seconds,

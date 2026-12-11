@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DEFAULT_LOCATION } from "@deskathon/shared-js";
+import { t } from "../i18n.js";
 
-export function useGeolocation() {
+export function useGeolocation(language = "es") {
   const [location, setLocation] = useState({
     ...DEFAULT_LOCATION,
     isLiveGps: false,
   });
   const [status, setStatus] = useState("demo"); // "demo" | "loading" | "live" | "error"
-  const [errorMessage, setErrorMessage] = useState("");
+  const [errorKey, setErrorKey] = useState("");
+  const errorMessage = errorKey ? t(language, errorKey) : "";
   const [isWatching, setIsWatching] = useState(false);
   const watchIdRef = useRef(null);
 
@@ -28,47 +30,45 @@ export function useGeolocation() {
   const requestLiveLocation = useCallback(() => {
     if (!("geolocation" in navigator)) {
       setStatus("error");
-      setErrorMessage("Tu navegador no permite obtener la ubicación GPS.");
+      setErrorKey("geo.noSupport");
       return;
     }
 
     if (typeof window !== "undefined" && window.isSecureContext === false) {
       setStatus("error");
-      setErrorMessage(
-        "El GPS solo funciona en https:// o en http://localhost. Abre la app en localhost o habilita HTTPS; si no, seguimos en la zona demo.",
-      );
+      setErrorKey("geo.secure");
       return;
     }
 
     setStatus("loading");
-    setErrorMessage("");
+    setErrorKey("");
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
         setLocation({
           lat: Number(position.coords.latitude.toFixed(6)),
           lng: Number(position.coords.longitude.toFixed(6)),
-          label: "Tu ubicación actual (GPS)",
+          label: t(language, "geo.currentLocation"),
           isLiveGps: true,
         });
         setStatus("live");
       },
       () => {
         setStatus("error");
-        setErrorMessage("No pudimos acceder a tu ubicación. Seguimos usando la zona demo.");
+        setErrorKey("geo.failed");
       },
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 },
     );
-  }, []);
+  }, [language]);
 
   const startWatchingLocation = useCallback(() => {
     if (!("geolocation" in navigator)) {
-      setErrorMessage("Tu navegador no permite seguimiento GPS en vivo.");
+      setErrorKey("geo.noWatch");
       return false;
     }
 
     stopWatchingLocation();
-    setErrorMessage("");
+    setErrorKey("");
     setIsWatching(true);
 
     watchIdRef.current = navigator.geolocation.watchPosition(
@@ -76,24 +76,24 @@ export function useGeolocation() {
         setLocation({
           lat: Number(position.coords.latitude.toFixed(6)),
           lng: Number(position.coords.longitude.toFixed(6)),
-          label: "Seguimiento GPS en vivo",
+          label: t(language, "geo.liveTracking"),
           isLiveGps: true,
         });
         setStatus("live");
       },
       () => {
-        setErrorMessage("No se pudo actualizar el GPS en vivo. Puedes avanzar los pasos manualmente.");
+        setErrorKey("geo.watchFailed");
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 3000 },
     );
     return true;
-  }, [stopWatchingLocation]);
+  }, [language, stopWatchingLocation]);
 
   const resetToDemoLocation = useCallback(() => {
     stopWatchingLocation();
     setLocation({ ...DEFAULT_LOCATION, isLiveGps: false });
     setStatus("demo");
-    setErrorMessage("");
+    setErrorKey("");
   }, [stopWatchingLocation]);
 
   return {

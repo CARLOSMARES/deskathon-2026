@@ -1,4 +1,5 @@
 import { PLACE_CATEGORIES } from "@deskathon/shared-js";
+import { t } from "../i18n.js";
 
 export function normalizeText(value = "") {
   return value
@@ -10,24 +11,24 @@ export function normalizeText(value = "") {
 }
 
 const CATEGORY_TERMS = {
-  pharmacy: ["farmacia", "medicina", "medicamento", "pastilla", "receta", "jarabe", "dolor"],
-  cafe: ["cafe", "cafeteria", "capuchino", "latte", "wifi", "postre", "te"],
-  restaurant: ["comer", "comida", "hambre", "tacos", "restaurante", "cenar", "desayuno", "almuerzo", "fonda", "pizza"],
-  atm: ["cajero", "dinero", "efectivo", "banco", "retirar"],
-  hospital: ["hospital", "clinica", "doctor", "medico", "urgencias", "emergencia", "enfermo", "salud"],
-  supermarket: ["tienda", "super", "supermercado", "agua", "abarrotes", "comprar", "despensa"],
-  gas: ["gasolina", "gasolinera", "combustible", "tanque", "llanta"],
+  pharmacy: ["farmacia", "medicina", "medicamento", "pastilla", "receta", "jarabe", "dolor", "pharmacy", "medicine", "drugstore"],
+  cafe: ["cafe", "cafeteria", "capuchino", "latte", "wifi", "postre", "te", "coffee", "cafe", "tea"],
+  restaurant: ["comer", "comida", "hambre", "tacos", "restaurante", "cenar", "desayuno", "almuerzo", "fonda", "pizza", "food", "restaurant", "eat", "dinner", "lunch"],
+  atm: ["cajero", "dinero", "efectivo", "banco", "retirar", "atm", "cash", "bank"],
+  hospital: ["hospital", "clinica", "doctor", "medico", "urgencias", "emergencia", "enfermo", "salud", "clinic", "doctor", "medical", "health"],
+  supermarket: ["tienda", "super", "supermercado", "agua", "abarrotes", "comprar", "despensa", "store", "supermarket", "grocery", "shop"],
+  gas: ["gasolina", "gasolinera", "combustible", "tanque", "llanta", "gas station", "fuel"],
 };
 
 const MODIFIERS = [
-  { key: "openNow", icon: "🟢", label: "abierto ahora", terms: ["abiert", "24", "ahora", "abren", "horario"] },
-  { key: "cheap", icon: "💸", label: "económico", terms: ["barat", "economic", "bara", "precio"] },
-  { key: "wifi", icon: "📶", label: "con wifi", terms: ["wifi", "internet", "trabajar", "enchufe"] },
-  { key: "topRated", icon: "⭐", label: "mejor calificado", terms: ["mejor", "recomend", "calificad", "rating", "buena"] },
-  { key: "near", icon: "📍", label: "lo más cerca posible", terms: ["cerca", "cercan", "aqui"] },
+  { key: "openNow", icon: "🟢", terms: ["abiert", "24", "ahora", "abren", "horario", "open", "now"] },
+  { key: "cheap", icon: "💸", terms: ["barat", "economic", "bara", "precio", "cheap", "affordable"] },
+  { key: "wifi", icon: "📶", terms: ["wifi", "internet", "trabajar", "enchufe"] },
+  { key: "topRated", icon: "⭐", terms: ["mejor", "recomend", "calificad", "rating", "buena", "best", "top rated"] },
+  { key: "near", icon: "📍", terms: ["cerca", "cercan", "aqui", "near", "closest"] },
 ];
 
-export function parseSmartQuery(raw = "") {
+export function parseSmartQuery(raw = "", language = "es") {
   const text = raw.trim();
   const normalized = normalizeText(text);
 
@@ -48,30 +49,43 @@ export function parseSmartQuery(raw = "") {
     text,
     normalized,
     category,
-    categoryLabel: category !== "all" ? PLACE_CATEGORIES[category]?.label ?? null : null,
+    categoryLabel: category !== "all" ? t(language, `category.${category}`) : null,
     flags,
   };
 }
 
-export function describeSmartQuery(parsed) {
+export function describeSmartQuery(parsed, language = "es") {
   const segments = [];
   if (parsed.categoryLabel) segments.push(parsed.categoryLabel);
 
-  const modifiers = MODIFIERS.filter((modifier) => parsed.flags[modifier.key]).map(
-    (modifier) => modifier.label,
+  const modifiers = MODIFIERS.filter((modifier) => parsed.flags[modifier.key]).map((modifier) =>
+    t(language, `modifier.${modifier.key}`),
   );
   if (modifiers.length > 0) segments.push(modifiers.join(", "));
 
-  if (segments.length === 0) {
-    return `Buscar “${parsed.text}” cerca de ti`;
+  if (!parsed.categoryLabel && modifiers.length === 0) {
+    return t(language, "search.interpretation.empty", { query: parsed.text });
   }
-
-  segments.push("cerca de ti");
-  return `Buscar: ${segments.join(" · ")}`;
+  if (parsed.categoryLabel && modifiers.length > 0) {
+    return t(language, "search.interpretation.category", {
+      category: parsed.categoryLabel,
+      modifiers: modifiers.join(", "),
+    });
+  }
+  return t(
+    language,
+    parsed.categoryLabel
+      ? "search.interpretation.categoryOnly"
+      : "search.interpretation.modifierOnly",
+    {
+      category: parsed.categoryLabel || "",
+      modifiers: modifiers.join(", "),
+    },
+  );
 }
 
 const STOP_WORDS = new Set([
-  "con",
+  "con", "with", "the", "and", "for", "near", "open", "now",
   "sin",
   "de",
   "del",
@@ -105,8 +119,8 @@ function placeHaystack(place) {
   );
 }
 
-export function buildSmartSuggestions(raw = "", places = []) {
-  const parsed = parseSmartQuery(raw);
+export function buildSmartSuggestions(raw = "", places = [], language = "es") {
+  const parsed = parseSmartQuery(raw, language);
   const normalized = parsed.normalized;
 
   if (normalized.length < 2) {
@@ -126,18 +140,21 @@ export function buildSmartSuggestions(raw = "", places = []) {
     suggestions.push(suggestion);
   }
 
-  const interpretation = describeSmartQuery(parsed);
+  const interpretation = describeSmartQuery(parsed, language);
 
   add({
     id: "intent-search",
     kind: "intelligent",
     icon: parsed.category !== "all" ? PLACE_CATEGORIES[parsed.category].icon : "✨",
     label: interpretation,
-    hint: "Toca para buscar con esta interpretación",
+    hint: t(language, "search.interpretation.hint"),
     query: parsed.text,
   });
 
-  const categoryMatches = Object.values(PLACE_CATEGORIES).filter((category) => {
+  const categoryMatches = Object.values(PLACE_CATEGORIES).map((category) => ({
+    ...category,
+    label: t(language, `category.${category.id}`),
+  })).filter((category) => {
     if (category.id === "all" || category.id === parsed.category) return false;
     const label = normalizeText(category.label);
     const terms = CATEGORY_TERMS[category.id] || [];
@@ -154,8 +171,10 @@ export function buildSmartSuggestions(raw = "", places = []) {
       kind: "category",
       icon: category.icon,
       label: category.label,
-      hint: "Filtrar por esta categoría",
-      query: `Busco ${category.label.toLowerCase()} cerca de mí`,
+      hint: t(language, "search.categoryHint"),
+      query: !language.toLowerCase().startsWith("es")
+        ? `Find nearby ${category.label.toLowerCase()}`
+        : `Busco ${category.label.toLowerCase()} cerca de mí`,
       category: category.id,
     });
   }
@@ -175,7 +194,10 @@ export function buildSmartSuggestions(raw = "", places = []) {
       kind: "place",
       icon: place.category_icon || "📍",
       label: place.name,
-      hint: `${place.category_label || "Lugar"} · a ${place.distance_m} m`,
+      hint: t(language, "search.placeHint", {
+        category: t(language, `category.${place.category}`),
+        distance: place.distance_m,
+      }),
       query: place.name,
     });
   }
@@ -186,9 +208,11 @@ export function buildSmartSuggestions(raw = "", places = []) {
       id: `modifier-${modifier.key}`,
       kind: "modifier",
       icon: modifier.icon,
-      label: `Añadir “${modifier.label}”`,
-      hint: "Refinar la búsqueda",
-      query: `${parsed.text} ${modifier.label}`,
+      label: t(language, "search.addModifier", {
+        modifier: t(language, `modifier.${modifier.key}`),
+      }),
+      hint: t(language, "search.refine"),
+      query: `${parsed.text} ${t(language, `modifier.${modifier.key}`)}`,
     });
     if (suggestions.length >= 7) break;
   }

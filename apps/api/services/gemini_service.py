@@ -1,8 +1,10 @@
 import base64
 import json
 import os
+import re
 import urllib.error
 import urllib.request
+from functools import lru_cache
 
 
 VALID_CATEGORIES = ("all", "pharmacy", "cafe", "restaurant", "hospital", "atm", "supermarket", "gas")
@@ -71,10 +73,62 @@ def _call_gemini_json(prompt: str, response_schema: dict, timeout: int = 12) -> 
     return _call_gemini_parts([{"text": prompt}], response_schema, timeout=timeout)
 
 
-def analyze_user_query(query: str) -> dict | None:
+@lru_cache(maxsize=32)
+def _translate_ui_messages_cached(language: str, source_json: str) -> dict | None:
+    source_messages = json.loads(source_json)
+    schema = {
+        "type": "OBJECT",
+        "properties": {
+            "translations": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "key": {"type": "STRING"},
+                        "value": {"type": "STRING"},
+                    },
+                    "required": ["key", "value"],
+                },
+            }
+        },
+        "required": ["translations"],
+    }
+    prompt = (
+        "Translate every user-facing interface string in the JSON catalog into the language "
+        f"identified by the BCP 47 locale {language!r}. Return one translation for every key.\n"
+        "Keep the keys unchanged, preserve all `{placeholder}` tokens exactly, do not translate "
+        "brand names or product names, and return only the translated values in the requested language.\n"
+        f"Catalog: {source_json}"
+    )
+    result = _call_gemini_json(prompt, schema, timeout=20)
+    if not result:
+        return None
+
+    translated = {}
+    for item in result.get("translations", []):
+        if isinstance(item, dict) and isinstance(item.get("key"), str) and isinstance(item.get("value"), str):
+            translated[item["key"]] = item["value"]
+
+    if set(translated) != set(source_messages):
+        return None
+    for key, source in source_messages.items():
+        source_placeholders = sorted(re.findall(r"\{(\w+)\}", source))
+        translated_placeholders = sorted(re.findall(r"\{(\w+)\}", translated[key]))
+        if source_placeholders != translated_placeholders:
+            return None
+    return translated
+
+
+def translate_ui_messages(messages: dict, language: str) -> dict | None:
+    return _translate_ui_messages_cached(
+        language,
+        json.dumps(messages, ensure_ascii=False, sort_keys=True),
+    )
+
+
+def analyze_user_query(query: str, language: str = "es") -> dict | None:
     """
-    Usa Gemini para traducir una petición natural en español (incluso coloquial o por síntomas/necesidad)
-    a parámetros precisos para Google Places API (New).
+    Uses Gemini to interpret a natural-language request and return Google Places API parameters.
     """
     schema = {
         "type": "OBJECT",
@@ -91,19 +145,17 @@ def analyze_user_query(query: str) -> dict | None:
     }
 
     prompt = (
-        "Eres el intérprete de intención de VozMaps, un asistente de mapas por voz en español para personas sin conocimientos técnicos.\n"
-        f"Petición del usuario: {json.dumps(query, ensure_ascii=False)}\n\n"
-        "Instrucciones:\n"
-        "- Convierte necesidades humanas o coloquiales en una búsqueda clara para Google Maps en español (search_text). "
-        "Ejemplos: 'me duele la cabeza' -> 'farmacia', 'sacar feria/efectivo' -> 'cajero automático', "
-        "'café tranqui con compu' -> 'cafetería tranquila con wifi', 'algo barato para cenar' -> 'restaurante económico', "
-        "'se me ponchó una llanta' -> 'vulcanizadora o taller mecánico'.\n"
-        "- category debe ser una de: all, pharmacy, cafe, restaurant, hospital, atm, supermarket, gas. Usa 'all' si es otro giro (ej. parque, ferretería, veterinaria).\n"
-        "- place_types: lista de tipos válidos de Google Places API (New) en inglés si aplica claramente (ej. ['pharmacy'], ['cafe'], ['restaurant'], ['atm'], ['hospital'], ['supermarket'], ['gas_station']), o [] si conviene búsqueda abierta por texto.\n"
-        "- open_now: true si pide algo abierto ahora, urgente o 24 horas.\n"
-        "- budget_friendly: true si pide algo barato o económico.\n"
-        "- rank_by: 'DISTANCE' si busca lo más cercano o urgente; 'RELEVANCE' si prioriza calidad, ambiente o características específicas.\n"
-        "- radius_m: entero entre 800 y 3500 según la urgencia o especificidad (1500 por defecto)."
+        "You are VozMaps' intent interpreter, a voice map assistant for everyday users.\n"
+        f"User request: {json.dumps(query, ensure_ascii=False)}\n\n"
+        f"Write search_text in the user's language ({language}); the locale may include a region or script.\n"
+        "Interpret colloquial needs and map them to the closest Google Maps search.\n"
+        "category must be one of all, pharmacy, cafe, restaurant, hospital, atm, supermarket, gas. "
+        "Use all for other place types such as parks, hardware stores, or veterinarians.\n"
+        "place_types must be valid Google Places API (New) types in English when applicable, otherwise [].\n"
+        "open_now: true for places requested open now, urgent, or open 24 hours.\n"
+        "budget_friendly: true if the user asks for an inexpensive option.\n"
+        "rank_by: DISTANCE for the closest or urgent option; RELEVANCE for quality or specific features.\n"
+        "radius_m: integer from 800 to 3500 based on urgency or specificity (1500 by default)."
     )
 
     result = _call_gemini_json(prompt, schema)
@@ -125,10 +177,13 @@ def analyze_user_query(query: str) -> dict | None:
     }
 
 
-def transcribe_and_analyze_audio(audio_bytes: bytes, mime_type: str = "audio/webm") -> dict | None:
+def transcribe_and_analyze_audio(
+    audio_bytes: bytes,
+    mime_type: str = "audio/webm",
+    language: str = "es",
+) -> dict | None:
     """
-    Recibe el audio grabado del usuario, lo convierte a texto en español con Gemini
-    y extrae en el mismo paso la intención estructurada para Google Places.
+    Transcribes the selected-language recording and extracts a Google Places intent.
     """
     if not audio_bytes:
         return None
@@ -161,17 +216,15 @@ def transcribe_and_analyze_audio(audio_bytes: bytes, mime_type: str = "audio/web
     }
 
     prompt = (
-        "Escucha con atención el audio de voz del usuario en español (puede venir de un micrófono con voz baja o algo de ruido ambiente).\n"
-        "1. Haz tu mejor esfuerzo por transcribir exactamente lo que dijo en 'transcript'. "
-        "Solo devuelve '' si el audio es silencio total sin ninguna palabra.\n"
-        "2. Interpreta lo que necesita encontrar cerca de su ubicación:\n"
-        "   - 'search_text': búsqueda clara en español para Google Maps.\n"
-        "   - 'category': una de all, pharmacy, cafe, restaurant, hospital, atm, supermarket, gas.\n"
-        "   - 'place_types': tipos de Google Places API (New) en inglés si aplica claramente, o [].\n"
-        "   - 'open_now': true si pide abierto ahora, urgente o 24 horas.\n"
-        "   - 'budget_friendly': true si pide barato o económico.\n"
-        "   - 'rank_by': 'DISTANCE' o 'RELEVANCE'.\n"
-        "   - 'radius_m': entero entre 800 y 3500."
+        "Listen carefully to the user's spoken audio; it may be quiet or have background noise.\n"
+        "1. Transcribe the speech faithfully in its original language as 'transcript'. "
+        "Return '' only if there are no spoken words.\n"
+        "2. Interpret what the user wants to find nearby. Write 'search_text' in the requested "
+        f"locale ({language}), not necessarily English.\n"
+        "3. 'category' must be one of all, pharmacy, cafe, restaurant, hospital, atm, supermarket, gas.\n"
+        "4. 'place_types' must use valid Google Places API (New) types in English when applicable, otherwise [].\n"
+        "5. Set 'open_now' and 'budget_friendly' based on the request, use 'rank_by' DISTANCE or RELEVANCE, "
+        "and 'radius_m' as an integer from 800 to 3500."
     )
 
     audio_parts = [
@@ -209,10 +262,13 @@ def transcribe_and_analyze_audio(audio_bytes: bytes, mime_type: str = "audio/web
     }
 
 
-def summarize_places_for_user(query: str, places: list[dict]) -> dict | None:
+def summarize_places_for_user(
+    query: str,
+    places: list[dict],
+    language: str = "es",
+) -> dict | None:
     """
-    Usa Gemini para redactar una respuesta natural y amigable (ideal para leerse en voz alta)
-    y explicar brevemente por qué cada lugar encontrado encaja con lo que pidió el usuario.
+    Uses Gemini to create a natural spoken response and explain why places match the request.
     """
     if not places:
         return None
@@ -252,13 +308,13 @@ def summarize_places_for_user(query: str, places: list[dict]) -> dict | None:
     }
 
     prompt = (
-        "Eres VozMaps, un asistente amigable que guía por voz a personas sin conocimientos técnicos.\n"
-        f"El usuario preguntó: {json.dumps(query, ensure_ascii=False)}\n"
-        f"Lugares reales encontrados cerca del usuario: {json.dumps(compact_places, ensure_ascii=False)}\n\n"
-        "Instrucciones:\n"
-        "- Redacta 'assistant_reply' en español claro y cálido (máximo 2 oraciones, sin tecnicismos ni símbolos raros para que suene bien al leerse en voz alta). "
-        "Menciona cuántas opciones encontraste, cuál es la mejor o más cercana, su distancia y minutos caminando.\n"
-        "- Para cada lugar en la lista, devuelve en 'reasons' una frase muy corta (máximo 16 palabras) explicando por qué es buena opción según lo que pidió."
+        "You are VozMaps, a friendly voice-guided assistant for everyday users.\n"
+        f"The user asked: {json.dumps(query, ensure_ascii=False)}\n"
+        f"Nearby places found: {json.dumps(compact_places, ensure_ascii=False)}\n\n"
+        f"Write 'assistant_reply' and every place 'reason' in the user's locale ({language}), "
+        "in a clear, warm style and easy to read aloud. Keep the reply to at most 2 sentences. "
+        "Mention the number of options, the best or closest one, its distance, and walking time. "
+        "Keep each place reason to at most 16 words."
     )
 
     result = _call_gemini_json(prompt, schema)

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { t } from "../i18n.js";
 
 function isStandalone() {
   if (typeof window === "undefined") return false;
@@ -11,7 +12,7 @@ function isIosDevice() {
   return /iphone|ipad|ipod/i.test(navigator.userAgent);
 }
 
-export default function InstallPWA() {
+export default function InstallPWA({ language = "es" }) {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showIosHint, setShowIosHint] = useState(false);
   const [installed, setInstalled] = useState(isStandalone);
@@ -62,15 +63,14 @@ export default function InstallPWA() {
         type="button"
         className="pill-btn pill-btn--install"
         onClick={handleClick}
-        title="Instalar VozMaps en tu dispositivo"
+        title={t(language, "location.install.title")}
       >
         <span aria-hidden="true">📲</span>
-        <span className="pill-btn__label">Instalar app</span>
+        <span className="pill-btn__label">{t(language, "location.install")}</span>
       </button>
       {showIosHint ? (
         <span className="install-pwa__hint" role="status">
-          En iPhone/iPad: toca <strong>Compartir</strong> y elige{" "}
-          <strong>“Agregar a inicio”</strong>.
+          {t(language, "location.iosHint")}
         </span>
       ) : null}
     </span>

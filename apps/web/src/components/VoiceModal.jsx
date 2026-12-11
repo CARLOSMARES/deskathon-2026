@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { QUICK_VOICE_PROMPTS } from "@deskathon/shared-js";
+import { getQuickPrompts, t } from "../i18n.js";
 
 const EQ_BARS = [0.4, 0.72, 1, 0.55, 0.9, 0.48, 0.82, 0.6, 1, 0.5];
 
@@ -14,6 +14,7 @@ export default function VoiceModal({
   isRecognitionSupported,
   onToggleListening,
   onSubmitQuery,
+  language = "es",
 }) {
   const closeButtonRef = useRef(null);
 
@@ -38,23 +39,24 @@ export default function VoiceModal({
 
   if (!open) return null;
 
+  const prompts = getQuickPrompts(language);
   const transcript = (interimTranscript || "").trim();
   const status = isLoading
-    ? "Procesando tu voz..."
+    ? t(language, "voice.processing")
     : isListening
-      ? "Te escucho..."
+      ? t(language, "voice.listening")
       : voiceError
-        ? "Necesito otro intento"
-        : "Listo para escuchar";
+        ? t(language, "voice.retry")
+        : t(language, "voice.ready");
   const helperText = !isRecognitionSupported
-    ? "Tu navegador no admite micrófono. Cierra este cuadro y escribe tu búsqueda con la búsqueda inteligente."
+    ? t(language, "voice.unsupported")
     : voiceError
       ? voiceError
       : isListening
-        ? transcript || "Habla con naturalidad. Por ejemplo: «Necesito una farmacia abierta»."
+        ? transcript || t(language, "voice.example")
         : isLoading
-          ? "Estoy convirtiendo tu voz y buscando los mejores lugares para ti."
-          : "Toca «Volver a hablar» para dictar otra búsqueda.";
+          ? t(language, "voice.converting")
+          : t(language, "voice.again");
 
   return (
     <div className="voice-modal">
@@ -71,12 +73,12 @@ export default function VoiceModal({
           type="button"
           className="voice-modal__close"
           onClick={onClose}
-          aria-label="Cerrar asistente de voz"
+          aria-label={t(language, "voice.close")}
         >
           ✕
         </button>
 
-        <span className="voice-modal__eyebrow">Asistente de voz</span>
+        <span className="voice-modal__eyebrow">{t(language, "voice.title")}</span>
         <h2 id="voice-modal-title" className="voice-modal__title">
           {status}
         </h2>
@@ -107,7 +109,7 @@ export default function VoiceModal({
         </div>
 
         {isListening ? (
-          <div className="voice-modal__meter" aria-label="Nivel de micrófono">
+          <div className="voice-modal__meter" aria-label={t(language, "voice.meter")}>
             <div
               className="voice-modal__meter-fill"
               style={{ width: `${Math.max(6, audioLevel)}%` }}
@@ -125,7 +127,7 @@ export default function VoiceModal({
         <div className="voice-modal__actions">
           {isListening ? (
             <button type="button" className="voice-modal__primary" onClick={onToggleListening}>
-              Detener y buscar
+              {t(language, "voice.stopSearch")}
             </button>
           ) : !isLoading ? (
             <button
@@ -134,19 +136,19 @@ export default function VoiceModal({
               onClick={onToggleListening}
               disabled={!isRecognitionSupported}
             >
-              Volver a hablar
+              {t(language, "voice.tryAgain")}
             </button>
           ) : null}
           <button type="button" className="voice-modal__secondary" onClick={onClose}>
-            Cancelar
+            {t(language, "voice.cancel")}
           </button>
         </div>
 
         {!isLoading ? (
           <div className="voice-modal__prompts">
-            <span>O prueba con:</span>
+            <span>{t(language, "voice.try")}</span>
             <div className="voice-modal__prompt-list">
-              {QUICK_VOICE_PROMPTS.slice(0, 4).map((item) => (
+              {prompts.slice(0, 4).map((item) => (
                 <button
                   key={item.label}
                   type="button"

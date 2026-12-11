@@ -1,4 +1,4 @@
-import { QUICK_VOICE_PROMPTS } from "@deskathon/shared-js";
+import { getQuickPrompts, t } from "../i18n.js";
 import SmartSearchBar from "./SmartSearchBar.jsx";
 
 const EQ_BARS = [0.5, 0.85, 1, 0.65, 0.9, 0.45, 0.75];
@@ -15,9 +15,11 @@ export default function VoiceOrb({
   voiceError,
   isRecognitionSupported,
   places = [],
+  language = "es",
 }) {
+  const prompts = getQuickPrompts(language);
   return (
-    <section className="voice-hero" aria-label="Búsqueda por voz">
+    <section className="voice-hero" aria-label={t(language, "search.voice")}>
       <div className="voice-hero__top">
         <div className="voice-orb-wrap">
           <div className="voice-orb-stack">
@@ -25,9 +27,10 @@ export default function VoiceOrb({
               type="button"
               className={`voice-orb ${isListening ? "is-listening" : ""} ${isLoading ? "is-loading" : ""}`}
               onClick={onOpenVoice}
-              aria-label="Abrir asistente de voz"
               aria-haspopup="dialog"
               disabled={isLoading}
+              aria-label={t(language, "search.voiceOpen")}
+              title={t(language, "search.voiceOpen")}
             >
               <span className="voice-orb__ring" aria-hidden="true" />
               <span className="voice-orb__icon" aria-hidden="true">
@@ -35,24 +38,26 @@ export default function VoiceOrb({
               </span>
             </button>
             <span className="voice-orb__label">
-              {isListening ? "Escuchando..." : "Toca para hablar"}
+              {isListening
+                ? t(language, "search.voiceListening")
+                : t(language, "search.voiceTap")}
             </span>
           </div>
 
           <div className="voice-orb__copy">
             <h2>
               {isListening
-                ? "Te escucho..."
+                ? t(language, "search.hearing")
                 : isLoading
-                  ? "Buscando cerca de ti..."
-                  : "Dime qué necesitas encontrar"}
+                  ? t(language, "search.loading")
+                  : t(language, "search.prompt")}
             </h2>
             <p>
               {isListening
-                ? interimTranscript || "Habla con naturalidad, por ejemplo: «Necesito una farmacia abierta»"
+                ? interimTranscript || t(language, "search.example")
                 : isRecognitionSupported
-                  ? "Toca el micrófono y se abrirá el asistente de voz. También puedes escribir abajo."
-                  : "Escribe lo que necesitas con la búsqueda inteligente o toca una opción rápida."}
+                  ? t(language, "search.voiceHelp")
+                  : t(language, "search.textHelp")}
             </p>
 
             {isListening ? (
@@ -81,6 +86,7 @@ export default function VoiceOrb({
           isListening={isListening}
           isRecognitionSupported={isRecognitionSupported}
           places={places}
+          language={language}
         />
 
         {voiceError && !isListening ? (
@@ -90,10 +96,10 @@ export default function VoiceOrb({
         ) : null}
       </div>
 
-      <div className="quick-prompts" aria-label="Ejemplos rápidos">
-        <span className="quick-prompts__label">Prueba diciendo o tocando:</span>
+      <div className="quick-prompts" aria-label={t(language, "search.examples")}>
+        <span className="quick-prompts__label">{t(language, "search.examples")}</span>
         <div className="quick-prompts__list">
-          {QUICK_VOICE_PROMPTS.map((item) => (
+          {prompts.map((item) => (
             <button
               key={item.label}
               type="button"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PLACE_CATEGORIES, calculateDistanceMeters } from "@deskathon/shared-js";
 import AssistantBanner from "./components/AssistantBanner.jsx";
 import InstallPWA from "./components/InstallPWA.jsx";
@@ -11,17 +11,28 @@ import { useGeolocation } from "./hooks/useGeolocation.js";
 import { useTheme } from "./hooks/useTheme.js";
 import { useVoiceAssistant } from "./hooks/useVoiceAssistant.js";
 import {
+  applyLocaleMessages,
+  getInitialLanguage,
+  getTranslationSourceMessages,
+  normalizeLanguage,
+  t,
+} from "./i18n.js";
+import {
   checkApiHealth,
   fetchFrontendConfig,
   fetchNearbyPlaces,
   fetchRoute,
   searchPlacesByAudio,
   searchPlacesByVoice,
+  translateUiMessages,
 } from "./services/api.js";
 
 const CATEGORY_LIST = Object.values(PLACE_CATEGORIES);
 
 export default function App({ projectName }) {
+  const [language, setLanguage] = useState(getInitialLanguage);
+  const [translationError, setTranslationError] = useState(false);
+  const [translationRevision, setTranslationRevision] = useState(0);
   const {
     location,
     status: geoStatus,
@@ -30,7 +41,7 @@ export default function App({ projectName }) {
     startWatchingLocation,
     stopWatchingLocation,
     resetToDemoLocation,
-  } = useGeolocation();
+  } = useGeolocation(language);
 
   const { isDark, toggleTheme } = useTheme();
 
@@ -40,7 +51,7 @@ export default function App({ projectName }) {
   const [places, setPlaces] = useState([]);
   const [selectedPlaceId, setSelectedPlaceId] = useState(null);
   const [assistantReply, setAssistantReply] = useState(
-    "Hola, dime qué necesitas cerca de ti. Por ejemplo: «Necesito una farmacia abierta» o «Un café tranquilo».",
+    t(language, "app.welcome"),
   );
   const [responseSource, setResponseSource] = useState("local-demo");
   const [apiHealth, setApiHealth] = useState({ status: "checking", mode: "local-demo" });
@@ -68,10 +79,25 @@ export default function App({ projectName }) {
   const isNavigatingRef = useRef(false);
   isNavigatingRef.current = isNavigating;
   const didRequestGeoRef = useRef(false);
+  const languageRef = useRef(language);
+  languageRef.current = language;
+  const lastQueryRef = useRef(lastQuery);
+  lastQueryRef.current = lastQuery;
+  const previousLanguageRef = useRef(language);
 
-  const loadNearbyByCategory = useCallback(async (lat, lng, category) => {
+  const loadNearbyByCategory = useCallback(async (
+    lat,
+    lng,
+    category,
+    requestLanguage = languageRef.current,
+  ) => {
     setIsLoading(true);
-    const result = await fetchNearbyPlaces({ lat, lng, category });
+    const result = await fetchNearbyPlaces({
+      lat,
+      lng,
+      category,
+      language: requestLanguage,
+    });
     const nextPlaces = result.places || [];
     setPlaces(nextPlaces);
     setSelectedPlaceId(nextPlaces[0]?.id ?? null);
@@ -100,7 +126,7 @@ export default function App({ projectName }) {
   }, []);
 
   const runVoiceSearch = useCallback(
-    async (rawQuery, speakFn) => {
+    async (rawQuery, speakFn, searchLanguage = language) => {
       const cleaned = rawQuery.trim();
       if (!cleaned) return;
 
@@ -112,18 +138,19 @@ export default function App({ projectName }) {
         query: cleaned,
         lat: location.lat,
         lng: location.lng,
+        language: searchLanguage,
       });
 
       applySearchResult(result, speakFn);
       setIsLoading(false);
     },
-    [applySearchResult, location.lat, location.lng],
+    [applySearchResult, language, location.lat, location.lng],
   );
 
   const runAudioSearch = useCallback(
     async (audioBlob, mimeType, speakFn, onError) => {
       setIsLoading(true);
-      setAssistantReply("Escuchando tu voz y convirtiéndola a texto con Gemini...");
+      setAssistantReply(t(language, "audio.loading"));
 
       try {
         const result = await searchPlacesByAudio({
@@ -131,20 +158,22 @@ export default function App({ projectName }) {
           mimeType,
           lat: location.lat,
           lng: location.lng,
+          language,
         });
         applySearchResult(result, speakFn);
       } catch (err) {
         if (onError) onError(err.message);
-        setAssistantReply("No alcancé a entender el audio. Intenta hablar de nuevo o escribe tu búsqueda.");
+        setAssistantReply(t(language, "audio.failed"));
       } finally {
         setIsLoading(false);
       }
     },
-    [applySearchResult, location.lat, location.lng],
+    [applySearchResult, language, location.lat, location.lng],
   );
 
   const voice = useVoiceAssistant({
     preferBackendAudio: apiHealth.status === "ok",
+    language,
     onFinalTranscript: (transcript) => {
       runVoiceSearch(transcript, voice.speak);
     },
@@ -174,6 +203,114 @@ export default function App({ projectName }) {
     },
     [runVoiceSearch, voice],
   );
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+    document.title = t(language, "seo.title");
+    const description = t(language, "seo.description");
+    document.querySelector('meta[name="description"]')?.setAttribute("content", description);
+    document.querySelector('meta[property="og:title"]')?.setAttribute("content", document.title);
+    document.querySelector('meta[property="og:description"]')?.setAttribute("content", description);
+    document.querySelector('meta[property="og:locale"]')?.setAttribute(
+      "content",
+      language.replaceAll("-", "_"),
+    );
+    document.querySelector('meta[name="twitter:title"]')?.setAttribute("content", document.title);
+    document.querySelector('meta[name="twitter:description"]')?.setAttribute("content", description);
+  }, [language, translationRevision]);
+
+  useEffect(() => {
+    const handleLanguageChange = () => setLanguage(getInitialLanguage());
+    window.addEventListener("languagechange", handleLanguageChange);
+    return () => window.removeEventListener("languagechange", handleLanguageChange);
+  }, []);
+
+  useEffect(() => {
+    const baseLanguage = normalizeLanguage(language).split("-")[0];
+    if (baseLanguage === "en" || baseLanguage === "es") {
+      setTranslationError(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setTranslationError(false);
+    const cacheKey = `vozmaps-ui-translations-v1:${language}`;
+    try {
+      const cached = window.localStorage.getItem(cacheKey);
+      if (cached && applyLocaleMessages(language, JSON.parse(cached))) {
+        setTranslationRevision((revision) => revision + 1);
+        if (!lastQueryRef.current) {
+          setAssistantReply(t(language, "app.welcome"));
+        }
+        setTranslationError(false);
+        return undefined;
+      }
+    } catch {
+      try {
+        window.localStorage.removeItem(cacheKey);
+      } catch {
+        // Browser storage may be disabled.
+      }
+    }
+
+    translateUiMessages(language, getTranslationSourceMessages())
+      .then((translations) => {
+        if (cancelled) return;
+        if (!applyLocaleMessages(language, translations)) {
+          throw new Error("The translation response did not match the interface catalog.");
+        }
+        try {
+          window.localStorage.setItem(cacheKey, JSON.stringify(translations));
+        } catch {
+          // Translation still works when browser storage is unavailable.
+        }
+        setTranslationRevision((revision) => revision + 1);
+        if (!lastQueryRef.current) {
+          setAssistantReply(t(language, "app.welcome"));
+        }
+        setTranslationError(false);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        console.error(`Could not load translations for ${language}.`, error);
+        setTranslationError(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [language]);
+
+  useEffect(() => {
+    if (previousLanguageRef.current === language) return;
+    previousLanguageRef.current = language;
+    voice.cancelListening();
+    voice.stopSpeaking();
+    voice.setVoiceError("");
+    setTranslationError(false);
+
+    if (!lastQuery) {
+      setAssistantReply(t(language, "app.welcome"));
+      loadNearbyByCategory(location.lat, location.lng, activeCategory, language);
+    } else {
+      runVoiceSearch(lastQuery, null, language);
+    }
+
+    if (routeDestination && activeRoute) {
+      setIsRouteLoading(true);
+      fetchRoute({
+        originLat: location.lat,
+        originLng: location.lng,
+        destLat: routeDestination.lat,
+        destLng: routeDestination.lng,
+        travelMode,
+        language,
+      }).then((route) => {
+        setActiveRoute(route);
+        setIsRouteLoading(false);
+      });
+    }
+  }, [language]);
 
   // Solicita la ubicación real automáticamente la primera vez que abre la app.
   useEffect(() => {
@@ -225,7 +362,7 @@ export default function App({ projectName }) {
         setArrived(true);
         setIsNavigating(false);
         stopWatchingLocation();
-        voice.speak(`Llegaste a ${routeDestination.name}.`);
+        voice.speak(t(language, "route.arrivalSpoken", { name: routeDestination.name }));
       }
       return;
     }
@@ -258,6 +395,7 @@ export default function App({ projectName }) {
     routeDestination,
     stopWatchingLocation,
     voice,
+    language,
   ]);
 
   const handleStartRoute = useCallback(
@@ -276,6 +414,7 @@ export default function App({ projectName }) {
         destLat: place.lat,
         destLng: place.lng,
         travelMode: modeOverride,
+        language,
       });
 
       setActiveRoute(routeData);
@@ -284,11 +423,16 @@ export default function App({ projectName }) {
       const firstStep = routeData?.steps?.[0];
       if (firstStep) {
         voice.speak(
-          `Ruta lista hacia ${place.name}. Son ${routeData.distance_m} metros, aproximadamente ${routeData.duration_minutes} minutos. ${firstStep.instruction}`,
+          t(language, "route.readySpoken", {
+            name: place.name,
+            distance: routeData.distance_m,
+            minutes: routeData.duration_minutes,
+            instruction: firstStep.instruction,
+          }),
         );
       }
     },
-    [location.lat, location.lng, travelMode, voice],
+    [language, location.lat, location.lng, travelMode, voice],
   );
 
   function handleChangeTravelMode(nextMode) {
@@ -310,7 +454,13 @@ export default function App({ projectName }) {
     setIsNavigating(true);
     const currentStep = activeRoute?.steps?.[activeStepIndex];
     if (currentStep?.instruction) {
-      voice.speak(`Iniciando guía hacia ${routeDestination?.name}. ${currentStep.instruction}`, true);
+      voice.speak(
+        t(language, "route.startSpoken", {
+          name: routeDestination?.name ?? "",
+          instruction: currentStep.instruction,
+        }),
+        true,
+      );
     }
   }
 
@@ -351,30 +501,45 @@ export default function App({ projectName }) {
 
   function handleSpeakStep(step) {
     if (!step?.instruction) return;
-    voice.speak(`${step.instruction}. Aproximadamente ${step.distance_m} metros.`, true);
+    voice.speak(
+      `${step.instruction}. ${t(language, "route.distanceSpoken", {
+        distance: step.distance_m,
+      })}`,
+      true,
+    );
   }
 
   function handleCategorySelect(categoryId) {
     setLastQuery("");
     setActiveCategory(categoryId);
     setMobileTab("places");
-    const label = PLACE_CATEGORIES[categoryId]?.label || "Todo cercano";
+    const label = t(language, `category.${categoryId}`);
     setAssistantReply(
       categoryId === "all"
-        ? "Mostrando los lugares más cercanos a tu ubicación."
-        : `Mostrando opciones cercanas en la categoría ${label}.`,
+        ? t(language, "places.showingAll")
+        : t(language, "places.showingCategory", { category: label }),
     );
     loadNearbyByCategory(location.lat, location.lng, categoryId);
   }
 
   function handleSpeakPlace(place) {
-    const summary = `${place.name}, en ${place.address}. Está a ${place.distance_m} metros, unos ${place.walk_minutes} minutos caminando. ${place.reason || ""}`;
+    const summary = t(language, "place.spoken", {
+      name: place.name,
+      address: place.address,
+      distance: place.distance_m,
+      minutes: place.walk_minutes,
+      reason: place.reason || "",
+    });
     voice.speak(summary, true);
   }
 
   const showSearch = !isMobile || mobileTab === "search";
   const showMap = !isMobile || mobileTab === "map";
   const showPlaces = !isMobile || mobileTab === "places";
+  const routeMapPlaces = useMemo(
+    () => (routeDestination ? [routeDestination] : []),
+    [routeDestination],
+  );
 
   return (
     <div className="app-shell">
@@ -383,7 +548,7 @@ export default function App({ projectName }) {
           <span className="brand-logo" aria-hidden="true">🧭</span>
           <div>
             <h1>{projectName}</h1>
-            <p>Tu mapa inteligente por voz, fácil y sin complicaciones</p>
+            <p>{t(language, "app.description")}</p>
           </div>
         </div>
 
@@ -392,12 +557,14 @@ export default function App({ projectName }) {
             type="button"
             className={`pill-btn theme-toggle ${isDark ? "is-active" : ""}`}
             onClick={toggleTheme}
-            aria-label={isDark ? "Cambiar a modo claro" : "Cambiar a modo obscuro"}
+            aria-label={t(language, isDark ? "app.theme.light" : "app.theme.dark")}
             aria-pressed={isDark}
-            title={isDark ? "Modo claro" : "Modo obscuro"}
+            title={t(language, isDark ? "app.theme.light" : "app.theme.dark")}
           >
             <span aria-hidden="true">{isDark ? "☀️" : "🌙"}</span>
-            <span className="pill-btn__label">{isDark ? "Modo claro" : "Modo obscuro"}</span>
+            <span className="pill-btn__label">
+              {t(language, isDark ? "app.theme.light" : "app.theme.dark")}
+            </span>
           </button>
 
           <button
@@ -405,26 +572,26 @@ export default function App({ projectName }) {
             className={`pill-btn ${geoStatus === "live" ? "is-active" : ""}`}
             onClick={requestLiveLocation}
             disabled={geoStatus === "loading"}
-            title={geoStatus === "live" ? "Actualizar mi ubicación GPS" : "Usar mi ubicación real"}
+            title={t(language, geoStatus === "live" ? "location.refresh" : "location.use")}
           >
             <span aria-hidden="true">📍</span>
             <span className="pill-btn__label">
               {geoStatus === "loading"
-                ? "Obteniendo GPS..."
+                ? t(language, "location.loading")
                 : geoStatus === "live"
-                  ? "GPS activo"
-                  : "Usar mi ubicación"}
+                  ? t(language, "location.live")
+                  : t(language, "location.use")}
             </span>
           </button>
 
           {geoStatus === "live" ? (
             <button type="button" className="pill-btn" onClick={resetToDemoLocation}>
               <span aria-hidden="true">🧪</span>
-              <span className="pill-btn__label">Ver demo</span>
+              <span className="pill-btn__label">{t(language, "location.demo")}</span>
             </button>
           ) : null}
 
-          <InstallPWA />
+          <InstallPWA language={language} />
 
           {voice.isSynthesisSupported ? (
             <button
@@ -437,23 +604,29 @@ export default function App({ projectName }) {
             >
               <span aria-hidden="true">{voice.voiceOutputEnabled ? "🔊" : "🔇"}</span>
               <span className="pill-btn__label">
-                {voice.voiceOutputEnabled ? "Voz activada" : "Voz desactivada"}
+                {t(language, voice.voiceOutputEnabled ? "voice.enabled" : "voice.disabled")}
               </span>
             </button>
           ) : null}
 
           <span
             className={`api-status ${apiHealth.status === "ok" ? "is-online" : "is-offline"}`}
-            title="Estado de conexión con el backend Flask"
+            title={t(language, "api.title")}
           >
             {apiHealth.status === "ok"
               ? apiHealth.mode === "live"
-                ? "● Gemini + Maps activos"
-                : "● Backend Flask (Demo)"
-              : "○ Demo Frontend"}
+                ? t(language, "api.live")
+                : t(language, "api.demo")
+              : t(language, "api.offline")}
           </span>
         </div>
       </header>
+
+      {translationError && (
+        <p className="language-warning" role="status">
+          {t("en", "language.unavailable", { language })}
+        </p>
+      )}
 
       {geoError ? (
         <p className="geo-alert" role="status">
@@ -475,6 +648,7 @@ export default function App({ projectName }) {
             voiceError={voice.voiceError}
             isRecognitionSupported={voice.isRecognitionSupported}
             places={places}
+            language={language}
           />
         ) : null}
 
@@ -487,11 +661,12 @@ export default function App({ projectName }) {
             isSynthesisSupported={voice.isSynthesisSupported}
             onSpeakReply={voice.speak}
             onStopSpeaking={voice.stopSpeaking}
+            language={language}
           />
         ) : null}
 
         {showSearch || showPlaces ? (
-          <nav className="category-bar" aria-label="Filtrar por tipo de lugar">
+          <nav className="category-bar" aria-label={t(language, "search.categoryNav")}>
             {CATEGORY_LIST.map((cat) => (
               <button
                 key={cat.id}
@@ -500,14 +675,14 @@ export default function App({ projectName }) {
                 onClick={() => handleCategorySelect(cat.id)}
               >
                 <span aria-hidden="true">{cat.icon}</span>
-                <span>{cat.label}</span>
+                <span>{t(language, `category.${cat.id}`)}</span>
               </button>
             ))}
           </nav>
         ) : null}
 
         {showMap || showPlaces ? (
-          <section className="workspace-grid" aria-label="Mapa y resultados cercanos">
+          <section className="workspace-grid" aria-label={t(language, "search.workspace")}>
             {showMap ? (
               <div className="map-column">
                 <InteractiveMap
@@ -522,6 +697,7 @@ export default function App({ projectName }) {
                   theme={isDark ? "dark" : "light"}
                   geoStatus={geoStatus}
                   onUseMyLocation={requestLiveLocation}
+                  language={language}
                 />
 
               </div>
@@ -535,6 +711,7 @@ export default function App({ projectName }) {
                 onSpeakPlace={handleSpeakPlace}
                 onStartRoute={(place) => handleStartRoute(place)}
                 isLoading={isLoading}
+                language={language}
               />
             ) : null}
           </section>
@@ -556,31 +733,47 @@ export default function App({ projectName }) {
             aria-labelledby="route-dialog-title"
             tabIndex={-1}
           >
-            <RouteNavigator
-              destination={routeDestination}
-              route={activeRoute}
-              activeStepIndex={activeStepIndex}
-              onSelectStep={handleSelectStep}
-              travelMode={travelMode}
-              onChangeTravelMode={handleChangeTravelMode}
-              isNavigating={isNavigating}
-              isRouteLoading={isRouteLoading}
-              remainingMeters={calculateDistanceMeters(
-                location.lat,
-                location.lng,
-                routeDestination.lat,
-                routeDestination.lng,
-              )}
-              arrived={arrived}
-              onToggleLiveNavigation={handleToggleLiveNavigation}
-              onSpeakStep={handleSpeakStep}
-              onCloseRoute={handleCloseRoute}
-            />
+            <div className="route-modal__content">
+              <InteractiveMap
+                origin={location}
+                places={routeMapPlaces}
+                selectedPlaceId={routeDestination.id}
+                activeRoute={activeRoute}
+                isNavigating={isNavigating}
+                googleMapsApiKey={googleMapsApiKey}
+                theme={isDark ? "dark" : "light"}
+                geoStatus={geoStatus}
+                onUseMyLocation={requestLiveLocation}
+                language={language}
+                compact
+              />
+              <RouteNavigator
+                destination={routeDestination}
+                route={activeRoute}
+                activeStepIndex={activeStepIndex}
+                onSelectStep={handleSelectStep}
+                travelMode={travelMode}
+                onChangeTravelMode={handleChangeTravelMode}
+                isNavigating={isNavigating}
+                isRouteLoading={isRouteLoading}
+                remainingMeters={calculateDistanceMeters(
+                  location.lat,
+                  location.lng,
+                  routeDestination.lat,
+                  routeDestination.lng,
+                )}
+                arrived={arrived}
+                onToggleLiveNavigation={handleToggleLiveNavigation}
+                onSpeakStep={handleSpeakStep}
+                onCloseRoute={handleCloseRoute}
+                language={language}
+              />
+            </div>
           </section>
         </div>
       ) : null}
 
-      <nav className="mobile-nav" aria-label="Navegación principal">
+      <nav className="mobile-nav" aria-label={t(language, "nav.label")}>
         <button
           type="button"
           className={`mobile-nav__btn ${mobileTab === "search" ? "is-active" : ""}`}
@@ -590,7 +783,7 @@ export default function App({ projectName }) {
           <span className="mobile-nav__icon" aria-hidden="true">
             🎙️
           </span>
-          <span>Buscar</span>
+          <span>{t(language, "nav.search")}</span>
         </button>
         <button
           type="button"
@@ -601,7 +794,7 @@ export default function App({ projectName }) {
           <span className="mobile-nav__icon" aria-hidden="true">
             🗺️
           </span>
-          <span>Mapa</span>
+          <span>{t(language, "nav.map")}</span>
         </button>
         <button
           type="button"
@@ -612,7 +805,7 @@ export default function App({ projectName }) {
           <span className="mobile-nav__icon" aria-hidden="true">
             📋
           </span>
-          <span>Lugares</span>
+          <span>{t(language, "nav.places")}</span>
           {places.length > 0 ? <span className="mobile-nav__badge">{places.length}</span> : null}
         </button>
       </nav>
@@ -628,6 +821,7 @@ export default function App({ projectName }) {
         isRecognitionSupported={voice.isRecognitionSupported}
         onToggleListening={voice.toggleListening}
         onSubmitQuery={handleVoiceModalQuery}
+        language={language}
       />
     </div>
   );

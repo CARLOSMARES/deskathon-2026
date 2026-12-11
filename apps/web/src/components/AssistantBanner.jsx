@@ -1,3 +1,5 @@
+import { t } from "../i18n.js";
+
 export default function AssistantBanner({
   lastQuery,
   reply,
@@ -6,17 +8,18 @@ export default function AssistantBanner({
   isSynthesisSupported,
   onSpeakReply,
   onStopSpeaking,
+  language = "es",
 }) {
   if (!reply) return null;
 
   const sourceLabelMap = {
-    "gemini-places": "Gemini + Google Maps",
-    "google-places": "Google Maps",
-    "flask-demo": "API Flask (Demo)",
-    gemini: "Gemini + Google Maps",
+    "gemini-places": t(language, "banner.source.gemini"),
+    "google-places": t(language, "banner.source.maps"),
+    "flask-demo": t(language, "banner.source.flask"),
+    gemini: t(language, "banner.source.gemini"),
   };
   const isBackendConnected = Boolean(sourceLabelMap[source]);
-  const sourceLabel = sourceLabelMap[source] || "Modo Demo Local";
+  const sourceLabel = sourceLabelMap[source] || t(language, "banner.source.local");
 
   return (
     <section className={`assistant-banner ${isSpeaking ? "is-speaking" : ""}`} aria-live="polite">
@@ -27,7 +30,7 @@ export default function AssistantBanner({
 
       <div className="assistant-banner__content">
         <div className="assistant-banner__meta">
-          <span className="assistant-badge">Asistente VozMaps</span>
+          <span className="assistant-badge">{t(language, "banner.assistant")}</span>
           {lastQuery ? <span className="assistant-query">“{lastQuery}”</span> : null}
           <span className={`source-pill ${isBackendConnected ? "is-api" : "is-local"}`}>
             {sourceLabel}
@@ -40,11 +43,11 @@ export default function AssistantBanner({
         <div className="assistant-banner__actions">
           {isSpeaking ? (
             <button type="button" className="btn-secondary" onClick={onStopSpeaking}>
-              🔇 Silenciar voz
+              {t(language, "banner.mute")}
             </button>
           ) : (
             <button type="button" className="btn-secondary" onClick={() => onSpeakReply(reply, true)}>
-              🔊 Escuchar respuesta
+              {t(language, "banner.listen")}
             </button>
           )}
         </div>

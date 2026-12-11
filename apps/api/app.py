@@ -1,5 +1,6 @@
 import base64
 import os
+import re
 import unicodedata
 from pathlib import Path
 
@@ -10,9 +11,11 @@ from services.gemini_service import (
     analyze_user_query,
     summarize_places_for_user,
     transcribe_and_analyze_audio,
+    translate_ui_messages,
 )
 from services.places_service import (
     CATEGORIES,
+    ENGLISH_CATEGORY_LABELS,
     distance_meters,
     search_nearby_by_category,
     search_places_for_intent,
@@ -28,6 +31,18 @@ app = Flask(__name__)
 
 DEFAULT_LAT = 19.4117
 DEFAULT_LNG = -99.1677
+ENGLISH_DEMO_REASONS = {
+    "place-pharmacy-1": "Open 24 hours with quick service close to your current location.",
+    "place-pharmacy-2": "Affordable prices with a doctor's office next door.",
+    "place-cafe-1": "A quiet atmosphere with comfortable tables, outlets, and reliable Wi-Fi.",
+    "place-cafe-2": "Great coffee to go when you need something quick and affordable.",
+    "place-food-1": "Generous, affordable home-style food.",
+    "place-food-2": "A popular local spot with quick service and affordable prices.",
+    "place-atm-1": "A well-lit area with three ATMs available around the clock.",
+    "place-hospital-1": "General medical care and minor urgent care without an appointment.",
+    "place-super-1": "Nearby for water, basic groceries, or a quick snack.",
+    "place-gas-1": "Open 24 hours with a convenience store and tire services.",
+}
 
 DEMO_TEMPLATES = [
     {
@@ -161,7 +176,29 @@ def _parse_coordinates(raw_lat, raw_lng) -> tuple[float, float]:
     return lat, lng
 
 
-def _build_demo_places(lat: float, lng: float) -> list[dict]:
+def _normalize_language(raw_language) -> str:
+    candidate = str(raw_language or request.accept_languages.best or "es").strip().replace("_", "-")
+    if len(candidate) > 35 or not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", candidate):
+        return "es"
+    parts = candidate.split("-")
+    return "-".join(
+        [parts[0].lower()]
+        + [
+            part.title()
+            if len(part) == 4 and part.isalpha()
+            else part.upper()
+            if (len(part) == 2 and part.isalpha()) or (len(part) == 3 and part.isdigit())
+            else part.lower()
+            for part in parts[1:]
+        ]
+    )
+
+
+def _is_spanish(language: str) -> bool:
+    return language.split("-")[0].lower() == "es"
+
+
+def _build_demo_places(lat: float, lng: float, language: str = "es") -> list[dict]:
     places = []
     for tpl in DEMO_TEMPLATES:
         p_lat = round(lat + tpl["d_lat"], 6)
@@ -173,7 +210,11 @@ def _build_demo_places(lat: float, lng: float) -> list[dict]:
                 "id": tpl["id"],
                 "name": tpl["name"],
                 "category": tpl["category"],
-                "category_label": meta["label"],
+                "category_label": (
+                    ENGLISH_CATEGORY_LABELS.get(tpl["category"], "Nearby place")
+                    if not _is_spanish(language)
+                    else meta["label"]
+                ),
                 "category_icon": meta["icon"],
                 "category_color": meta["color"],
                 "address": tpl["address"],
@@ -185,7 +226,9 @@ def _build_demo_places(lat: float, lng: float) -> list[dict]:
                 "open_now": tpl["open_now"],
                 "price_level": tpl["price_level"],
                 "tags": tpl["tags"],
-                "reason": tpl["reason"],
+                "reason": ENGLISH_DEMO_REASONS.get(tpl["id"], tpl["reason"])
+                if not _is_spanish(language)
+                else tpl["reason"],
             }
         )
     places.sort(key=lambda item: item["distance_m"])
@@ -200,21 +243,49 @@ def _fallback_intent(query: str, radius_m: int) -> dict:
             detected_category = category
             break
 
+    if detected_category == "all":
+        english_hints = [
+            ("pharmacy", ("pharmacy", "medicine", "drugstore")),
+            ("cafe", ("coffee", "cafe", "tea", "wifi")),
+            ("restaurant", ("food", "restaurant", "eat", "dinner", "lunch")),
+            ("atm", ("atm", "cash", "bank")),
+            ("hospital", ("hospital", "clinic", "doctor", "medical", "health")),
+            ("supermarket", ("store", "supermarket", "grocery", "shop")),
+            ("gas", ("gas station", "fuel")),
+        ]
+        for category, terms in english_hints:
+            if any(term in normalized for term in terms):
+                detected_category = category
+                break
+
     return {
         "search_text": query,
         "category": detected_category,
         "place_types": [],
-        "open_now": any(word in normalized for word in ("abiert", "24", "ahora")),
-        "budget_friendly": any(word in normalized for word in ("barat", "economic")),
+        "open_now": any(word in normalized for word in ("abiert", "24", "ahora", "open", "now")),
+        "budget_friendly": any(word in normalized for word in ("barat", "economic", "cheap", "affordable")),
         "rank_by": "DISTANCE",
         "radius_m": radius_m,
     }
 
 
-def _default_reply(places: list[dict], category: str) -> str:
+def _default_reply(places: list[dict], category: str, language: str = "es") -> str:
     if not places:
-        return "No encontré lugares cercanos con esa descripción. Intenta decirlo de otra forma."
+        return (
+            "I couldn't find nearby places matching that description. Try phrasing it another way."
+            if not _is_spanish(language)
+            else "No encontré lugares cercanos con esa descripción. Intenta decirlo de otra forma."
+        )
     first = places[0]
+    if not _is_spanish(language):
+        noun = "option" if len(places) == 1 else "options"
+        category_label = ENGLISH_CATEGORY_LABELS.get(category, "").lower()
+        category_text = f" in {category_label}" if category != "all" and category_label else ""
+        return (
+            f"I found {len(places)} nearby {noun}{category_text}. "
+            f"The closest is {first['name']}, {first['distance_m']} meters away "
+            f"(about a {first['walk_minutes']}-minute walk)."
+        )
     noun = "opción" if len(places) == 1 else "opciones"
     cat_label = CATEGORIES.get(category, {}).get("label", "").lower()
     cat_text = f" en {cat_label}" if category != "all" and cat_label else ""
@@ -223,6 +294,18 @@ def _default_reply(places: list[dict], category: str) -> str:
         f"La más cercana es {first['name']}, a {first['distance_m']} metros "
         f"(unos {first['walk_minutes']} minutos caminando)."
     )
+
+
+def _localize_dynamic_places(query: str, places: list[dict], language: str) -> dict | None:
+    if language.split("-")[0] in ("en", "es"):
+        return None
+    summary = summarize_places_for_user(query, places, language)
+    if summary:
+        reasons = summary.get("reasons", {})
+        for place in places:
+            if place["id"] in reasons:
+                place["reason"] = reasons[place["id"]]
+    return summary
 
 
 @app.get("/api/health")
@@ -251,6 +334,30 @@ def frontend_config():
     )
 
 
+@app.post("/api/translations")
+def ui_translations():
+    payload = request.get_json(silent=True) or {}
+    language = _normalize_language(payload.get("language"))
+    messages = payload.get("messages")
+    if (
+        not isinstance(messages, dict)
+        or not 1 <= len(messages) <= 400
+        or any(
+            not isinstance(key, str)
+            or not isinstance(value, str)
+            or len(key) > 128
+            for key, value in messages.items()
+        )
+        or sum(len(key) + len(value) for key, value in messages.items()) > 50000
+    ):
+        return jsonify({"error": "A valid interface message catalog is required."}), 400
+
+    translations = translate_ui_messages(messages, language)
+    if translations is None:
+        return jsonify({"error": "Translations are unavailable. Check the Gemini API configuration and try again."}), 503
+    return jsonify({"messages": translations})
+
+
 @app.get("/api/places/nearby")
 def nearby_places():
     lat, lng = _parse_coordinates(request.args.get("lat"), request.args.get("lng"))
@@ -258,8 +365,10 @@ def nearby_places():
     if category not in CATEGORIES:
         category = "all"
 
-    real_places = search_nearby_by_category(lat, lng, category=category)
+    language = _normalize_language(request.args.get("language"))
+    real_places = search_nearby_by_category(lat, lng, category=category, language=language)
     if real_places is not None:
+        _localize_dynamic_places("Show these nearby places", real_places, language)
         return jsonify(
             {
                 "origin": {"lat": lat, "lng": lng},
@@ -269,9 +378,10 @@ def nearby_places():
             }
         )
 
-    places = _build_demo_places(lat, lng)
+    places = _build_demo_places(lat, lng, language)
     if category != "all":
         places = [place for place in places if place["category"] == category]
+    _localize_dynamic_places("Show these nearby places", places, language)
 
     return jsonify(
         {
@@ -283,20 +393,24 @@ def nearby_places():
     )
 
 
-def _execute_search(query: str, lat: float, lng: float, intent: dict) -> dict:
+def _execute_search(query: str, lat: float, lng: float, intent: dict, language: str = "es") -> dict:
     """Ejecuta la búsqueda en Google Places y genera la respuesta amigable con Gemini (con respaldo demo)."""
-    places = search_places_for_intent(lat, lng, intent)
+    places = search_places_for_intent(lat, lng, intent, language)
     if places is not None:
-        summary = summarize_places_for_user(query, places)
+        summary = summarize_places_for_user(query, places, language)
         if summary:
             reasons = summary.get("reasons", {})
             for place in places:
                 if place["id"] in reasons:
                     place["reason"] = reasons[place["id"]]
-            assistant_reply = summary.get("assistant_reply") or _default_reply(places, intent["category"])
+            assistant_reply = summary.get("assistant_reply") or _default_reply(
+                places,
+                intent["category"],
+                language,
+            )
             source = "gemini-places"
         else:
-            assistant_reply = _default_reply(places, intent["category"])
+            assistant_reply = _default_reply(places, intent["category"], language)
             source = "google-places"
 
         return {
@@ -308,7 +422,7 @@ def _execute_search(query: str, lat: float, lng: float, intent: dict) -> dict:
             "source": source,
         }
 
-    all_demo = _build_demo_places(lat, lng)
+    all_demo = _build_demo_places(lat, lng, language)
     matched = all_demo
     if intent["category"] != "all":
         matched = [p for p in matched if p["category"] == intent["category"]]
@@ -324,11 +438,16 @@ def _execute_search(query: str, lat: float, lng: float, intent: dict) -> dict:
             matched = by_kw
 
     top_places = (matched or all_demo)[:5]
+    summary = _localize_dynamic_places(query, top_places, language)
     return {
         "query": query,
         "transcript": query,
         "intent": intent,
-        "assistant_reply": _default_reply(top_places, intent["category"]),
+        "assistant_reply": (
+            summary.get("assistant_reply")
+            if summary and summary.get("assistant_reply")
+            else _default_reply(top_places, intent["category"], language)
+        ),
         "places": top_places,
         "source": "flask-demo",
     }
@@ -339,16 +458,17 @@ def voice_search():
     payload = request.get_json(silent=True) or {}
     query = str(payload.get("query") or "").strip()
     lat, lng = _parse_coordinates(payload.get("lat"), payload.get("lng"))
+    language = _normalize_language(payload.get("language"))
     try:
         radius_m = int(payload.get("radius_m") or 1500)
     except (TypeError, ValueError):
         radius_m = 1500
 
     if not query:
-        return jsonify({"error": "El campo 'query' es obligatorio."}), 400
+        return jsonify({"error": "El campo 'query' es obligatorio." if _is_spanish(language) else "The 'query' field is required."}), 400
 
-    intent = analyze_user_query(query) or _fallback_intent(query, radius_m)
-    return jsonify(_execute_search(query, lat, lng, intent))
+    intent = analyze_user_query(query, language) or _fallback_intent(query, radius_m)
+    return jsonify(_execute_search(query, lat, lng, intent, language))
 
 
 @app.post("/api/voice-audio")
@@ -361,6 +481,7 @@ def voice_audio():
     mime_type = "audio/webm"
     raw_lat = None
     raw_lng = None
+    raw_language = "es"
 
     if "audio" in request.files:
         uploaded = request.files["audio"]
@@ -368,6 +489,7 @@ def voice_audio():
         mime_type = uploaded.mimetype or request.form.get("mime_type") or "audio/webm"
         raw_lat = request.form.get("lat")
         raw_lng = request.form.get("lng")
+        raw_language = request.form.get("language")
     else:
         payload = request.get_json(silent=True) or {}
         b64_data = str(payload.get("audio_base64") or "").strip()
@@ -379,21 +501,40 @@ def voice_audio():
         mime_type = str(payload.get("mime_type") or "audio/webm")
         raw_lat = payload.get("lat")
         raw_lng = payload.get("lng")
+        raw_language = payload.get("language")
 
     if not audio_bytes:
-        return jsonify({"error": "No se recibió audio para procesar."}), 400
+        language = _normalize_language(raw_language)
+        return jsonify({"error": "No se recibió audio para procesar." if _is_spanish(language) else "No audio was received."}), 400
 
+    language = _normalize_language(raw_language)
     app.logger.info("Audio recibido: %s bytes (%s)", len(audio_bytes), mime_type)
     lat, lng = _parse_coordinates(raw_lat, raw_lng)
-    analyzed = transcribe_and_analyze_audio(audio_bytes, mime_type=mime_type)
+    analyzed = transcribe_and_analyze_audio(audio_bytes, mime_type=mime_type, language=language)
     if not analyzed:
-        return jsonify({"error": "No se pudo procesar el audio con Gemini. Verifica tu conexión o API key."}), 502
+        return jsonify(
+            {
+                "error": (
+                    "Gemini couldn't process the audio. Check your connection or API key."
+                    if not _is_spanish(language)
+                    else "No se pudo procesar el audio con Gemini. Verifica tu conexión o API key."
+                )
+            }
+        ), 502
 
     transcript = analyzed["transcript"]
     if not transcript or transcript.upper() == "SILENCIO":
-        return jsonify({"error": "No se detectó voz clara en el audio. Intenta hablar un poco más cerca del micrófono."}), 400
+        return jsonify(
+            {
+                "error": (
+                    "No clear speech was detected. Try speaking a little closer to the microphone."
+                    if not _is_spanish(language)
+                    else "No se detectó voz clara en el audio. Intenta hablar un poco más cerca del micrófono."
+                )
+            }
+        ), 400
 
-    return jsonify(_execute_search(transcript, lat, lng, analyzed["intent"]))
+    return jsonify(_execute_search(transcript, lat, lng, analyzed["intent"], language))
 
 
 @app.post("/api/route")
@@ -409,9 +550,24 @@ def route_directions():
         return jsonify({"error": "Coordenadas de origen y destino inválidas."}), 400
 
     travel_mode = str(payload.get("travel_mode") or "WALK").upper()
-    route = compute_google_route(origin_lat, origin_lng, dest_lat, dest_lng, travel_mode=travel_mode)
+    language = _normalize_language(payload.get("language"))
+    route = compute_google_route(
+        origin_lat,
+        origin_lng,
+        dest_lat,
+        dest_lng,
+        travel_mode=travel_mode,
+        language=language,
+    )
     if route is None:
-        route = compute_fallback_route(origin_lat, origin_lng, dest_lat, dest_lng, travel_mode=travel_mode)
+        route = compute_fallback_route(
+            origin_lat,
+            origin_lng,
+            dest_lat,
+            dest_lng,
+            travel_mode=travel_mode,
+            language=language,
+        )
     return jsonify(route)
 
 

@@ -5,6 +5,7 @@ import {
   generateNearbyDemoPlaces,
   simulateVoiceSearch,
 } from "@deskathon/shared-js";
+import { t } from "../i18n.js";
 
 /**
  * Comprueba si la API Flask está activa.
@@ -42,21 +43,41 @@ export async function fetchFrontendConfig() {
   }
 }
 
+export async function translateUiMessages(language, messages) {
+  const response = await fetch(API_ENDPOINTS.TRANSLATIONS, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ language, messages }),
+    signal: AbortSignal.timeout(45000),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || `Translation request failed with HTTP ${response.status}.`);
+  }
+  return data.messages;
+}
+
 /**
  * Envía una consulta de texto al backend (Gemini + Google Places).
  */
-export async function searchPlacesByVoice({ query, lat, lng, radius_m = 1500 }) {
+export async function searchPlacesByVoice({
+  query,
+  lat,
+  lng,
+  radius_m = 1500,
+  language = "es",
+}) {
   try {
     const response = await fetch(API_ENDPOINTS.VOICE_SEARCH, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, lat, lng, radius_m }),
+      body: JSON.stringify({ query, lat, lng, radius_m, language }),
       signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return await response.json();
   } catch {
-    return simulateVoiceSearch(query, { lat, lng });
+    return simulateVoiceSearch(query, { lat, lng }, language);
   }
 }
 
@@ -64,13 +85,14 @@ export async function searchPlacesByVoice({ query, lat, lng, radius_m = 1500 }) 
  * Envía audio grabado del micrófono al backend para que Gemini lo convierta a texto
  * y busque en Google Places API.
  */
-export async function searchPlacesByAudio({ audioBlob, mimeType, lat, lng }) {
+export async function searchPlacesByAudio({ audioBlob, mimeType, lat, lng, language = "es" }) {
   const formData = new FormData();
   const extension = mimeType?.includes("ogg") ? "ogg" : mimeType?.includes("mp4") ? "m4a" : "webm";
   formData.append("audio", audioBlob, `voz.${extension}`);
   formData.append("mime_type", mimeType || "audio/webm");
   formData.append("lat", String(lat));
   formData.append("lng", String(lng));
+  formData.append("language", language);
 
   const response = await fetch(API_ENDPOINTS.VOICE_AUDIO, {
     method: "POST",
@@ -80,7 +102,7 @@ export async function searchPlacesByAudio({ audioBlob, mimeType, lat, lng }) {
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || "No pudimos procesar tu voz en este momento.");
+    throw new Error(data.error || t(language, "audio.apiError"));
   }
   return data;
 }
@@ -88,11 +110,12 @@ export async function searchPlacesByAudio({ audioBlob, mimeType, lat, lng }) {
 /**
  * Obtiene lugares cercanos filtrados por categoría.
  */
-export async function fetchNearbyPlaces({ lat, lng, category = "all" }) {
+export async function fetchNearbyPlaces({ lat, lng, category = "all", language = "es" }) {
   const params = new URLSearchParams({
     lat: String(lat),
     lng: String(lng),
     category,
+    language,
   });
 
   try {
@@ -102,18 +125,24 @@ export async function fetchNearbyPlaces({ lat, lng, category = "all" }) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return await response.json();
   } catch {
-    const allPlaces = generateNearbyDemoPlaces({ lat, lng });
+    const allPlaces = generateNearbyDemoPlaces({ lat, lng }, language);
     const filtered =
       category && category !== "all"
         ? allPlaces.filter((place) => place.category === category)
         : allPlaces;
-    const catLabel = PLACE_CATEGORIES[category]?.label?.toLowerCase() || "lugares";
+    const catLabel =
+      t(language, `category.${category}`).toLowerCase() ||
+      PLACE_CATEGORIES[category]?.label?.toLowerCase() ||
+      "places";
 
     return {
       origin: { lat, lng },
       category,
-      assistant_reply:
-        category === "all"
+      assistant_reply: !language.toLowerCase().startsWith("es")
+        ? category === "all"
+          ? `Here are ${filtered.length} places near your location.`
+          : `Showing ${filtered.length} nearby options in ${catLabel}.`
+        : category === "all"
           ? `Aquí tienes ${filtered.length} lugares cercanos a tu ubicación.`
           : `Mostrando ${filtered.length} opciones cercanas en ${catLabel}.`,
       places: filtered,
@@ -125,7 +154,14 @@ export async function fetchNearbyPlaces({ lat, lng, category = "all" }) {
 /**
  * Solicita la ruta paso a paso entre la ubicación actual y el destino elegido.
  */
-export async function fetchRoute({ originLat, originLng, destLat, destLng, travelMode = "WALK" }) {
+export async function fetchRoute({
+  originLat,
+  originLng,
+  destLat,
+  destLng,
+  travelMode = "WALK",
+  language = "es",
+}) {
   try {
     const response = await fetch(API_ENDPOINTS.ROUTE, {
       method: "POST",
@@ -136,6 +172,7 @@ export async function fetchRoute({ originLat, originLng, destLat, destLng, trave
         dest_lat: destLat,
         dest_lng: destLng,
         travel_mode: travelMode,
+        language,
       }),
       signal: AbortSignal.timeout(12000),
     });
@@ -157,7 +194,9 @@ export async function fetchRoute({ originLat, originLng, destLat, destLng, trave
       steps: [
         {
           index: 0,
-          instruction: `Dirígete hacia tu destino siguiendo la línea marcada (${distance_m} m).`,
+          instruction: !language.toLowerCase().startsWith("es")
+            ? `Head toward your destination along the marked route (${distance_m} m).`
+            : `Dirígete hacia tu destino siguiendo la línea marcada (${distance_m} m).`,
           maneuver: "DEPART",
           distance_m,
           duration_seconds,

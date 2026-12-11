@@ -95,14 +95,21 @@ pnpm dev
 
 La aplicación estará disponible en http://localhost:5173 y la API en http://localhost:5000/api/health.
 
+## Idiomas y SEO
+
+El idioma se detecta automáticamente desde las preferencias del dispositivo/navegador y se actualiza si estas cambian; no hay selector ni preferencia manual que reemplace la configuración del dispositivo. Español e inglés están incluidos y los demás locales se traducen dinámicamente con Gemini. Para traducir la interfaz a esos locales, configura `GEMINI_API_KEY`; si la API no está disponible, se muestra inglés y un aviso. El locale detectado también se usa para reconocimiento de voz, transcripción, respuestas habladas, Google Places y rutas. La disponibilidad de voces y reconocimiento depende del navegador y de las voces instaladas en el dispositivo. El diálogo de ruta incluye un mapa que sigue la ubicación GPS en vivo.
+
+La página incluye metadatos de descripción, robots, Open Graph y Twitter Cards, datos estructurados y actualiza el título, la descripción y el atributo `lang` al cambiar de idioma.
+
 ## Endpoints principales de la API
 
 - `GET /api/health` — estado del servidor y si Gemini / Google Maps están configurados.
 - `GET /api/config` — configuración pública para inicializar Google Maps en el frontend.
-- `GET /api/places/nearby` — lugares cercanos por coordenadas y categoría.
-- `POST /api/voice-search` — búsqueda por texto en lenguaje natural con Gemini + Places.
-- `POST /api/voice-audio` — recibe audio grabado, lo transcribe con Gemini y busca lugares.
-- `POST /api/route` — calcula la ruta paso a paso con Google Routes API (`WALK`, `DRIVE`, `BICYCLE`).
+- `GET /api/places/nearby` — lugares cercanos por coordenadas, categoría e idioma (`language` acepta locales BCP 47 como `pt-BR`).
+- `POST /api/translations` — traduce el catálogo de la interfaz al locale solicitado con Gemini.
+- `POST /api/voice-search` — búsqueda por texto en lenguaje natural con Gemini + Places; acepta `language`.
+- `POST /api/voice-audio` — recibe audio grabado, idioma (`language`) y lo transcribe con Gemini para buscar lugares.
+- `POST /api/route` — calcula la ruta paso a paso con Google Routes API (`WALK`, `DRIVE`, `BICYCLE`) en el locale solicitado.
 
 ## Scripts disponibles
 

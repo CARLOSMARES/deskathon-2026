@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { t } from "../i18n.js";
 import { convertBlobToNormalizedWav } from "../utils/audioWav.js";
 
 function getSpeechRecognitionCtor() {
@@ -17,9 +18,14 @@ function getPreferredAudioMimeType() {
  * - Graba con MediaRecorder + autoGainControl, mide nivel de micrófono en vivo
  *   y convierte a WAV PCM 16kHz normalizado antes de enviarlo a Gemini.
  * - Incluye respaldo local con Web Speech API si no hay backend activo.
- * - Incluye respuesta hablada (SpeechSynthesis) en español.
+ * - Uses the selected language for browser recognition and spoken responses.
  */
-export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBackendAudio = true }) {
+export function useVoiceAssistant({
+  onFinalTranscript,
+  onAudioCaptured,
+  preferBackendAudio = true,
+  language = "es",
+}) {
   const recognitionRef = useRef(null);
   const recorderRef = useRef(null);
   const streamRef = useRef(null);
@@ -111,13 +117,17 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
 
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = "es-MX";
+      utterance.lang = language;
       utterance.rate = 1.02;
 
       const voices = window.speechSynthesis.getVoices();
-      const spanishVoice = voices.find((v) => v.lang.toLowerCase().startsWith("es"));
-      if (spanishVoice) {
-        utterance.voice = spanishVoice;
+      const preferredVoice =
+        voices.find((voice) => voice.lang.toLowerCase() === language.toLowerCase()) ||
+        voices.find((voice) =>
+          voice.lang.toLowerCase().startsWith(language.split("-")[0].toLowerCase()),
+        );
+      if (preferredVoice) {
+        utterance.voice = preferredVoice;
       }
 
       utterance.onstart = () => setIsSpeaking(true);
@@ -126,7 +136,7 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
 
       window.speechSynthesis.speak(utterance);
     },
-    [isSynthesisSupported, voiceOutputEnabled],
+    [isSynthesisSupported, language, voiceOutputEnabled],
   );
 
   const stopListening = useCallback((discard = false) => {
@@ -165,7 +175,7 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
     const session = ++sessionRef.current;
     stopSpeaking();
     setVoiceError("");
-    setInterimTranscript("Habla ahora; buscaré automáticamente después de 5 segundos de silencio.");
+    setInterimTranscript(t(language, "audio.silenceHint"));
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -248,14 +258,14 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
         const resolvedMime = recorder.mimeType || mimeType || "audio/webm";
         const rawBlob = new Blob(chunks, { type: resolvedMime });
         if (rawBlob.size < 400) {
-          setVoiceError("La grabación fue muy corta. Mantén unos segundos mientras hablas.");
+          setVoiceError(t(language, "audio.short"));
           return;
         }
 
         const normalized = await convertBlobToNormalizedWav(rawBlob);
         if (normalized.peak < 0.001) {
           setVoiceError(
-            "Tu micrófono no captó sonido (nivel 0). Revisa que no esté silenciado en el sistema o elige el micrófono correcto en tu navegador.",
+            t(language, "audio.silence"),
           );
           return;
         }
@@ -270,7 +280,7 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
         setIsListening(false);
         setInterimTranscript("");
         cleanupMediaStream();
-        setVoiceError("Ocurrió un error al grabar audio. Revisa los permisos del micrófono.");
+        setVoiceError(t(language, "audio.recording"));
       };
 
       recorderRef.current = recorder;
@@ -287,15 +297,15 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
       cleanupMediaStream();
       setIsListening(false);
       setInterimTranscript("");
-      setVoiceError("No pudimos acceder al micrófono. Permite el acceso o escribe tu búsqueda abajo.");
+      setVoiceError(t(language, "audio.permission"));
     }
-  }, [cleanupMediaStream, stopSpeaking]);
+  }, [cleanupMediaStream, language, stopSpeaking]);
 
   const startBrowserSpeech = useCallback(() => {
     discardNextRef.current = false;
     const SpeechRecognition = getSpeechRecognitionCtor();
     if (!SpeechRecognition) {
-      setVoiceError("Tu navegador no admite micrófono directo. Escribe o toca una sugerencia abajo.");
+      setVoiceError(t(language, "audio.noDirectMic"));
       return;
     }
 
@@ -304,7 +314,7 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
     setInterimTranscript("");
 
     const recognition = new SpeechRecognition();
-    recognition.lang = "es-MX";
+    recognition.lang = language;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
     recognition.continuous = false;
@@ -330,11 +340,11 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
     recognition.onerror = (event) => {
       setIsListening(false);
       if (event.error === "not-allowed") {
-        setVoiceError("Permiso de micrófono denegado. Puedes escribir tu pregunta o usar los botones rápidos.");
+        setVoiceError(t(language, "audio.denied"));
       } else if (event.error === "no-speech") {
-        setVoiceError("No alcancé a escucharte. Intenta hablar de nuevo o escribe lo que buscas.");
+        setVoiceError(t(language, "audio.noSpeech"));
       } else if (event.error !== "aborted") {
-        setVoiceError("El reconocimiento del navegador falló. Intenta escribir o activar el backend Flask.");
+        setVoiceError(t(language, "audio.browserError"));
       }
     };
 
@@ -357,9 +367,9 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
       recognition.start();
     } catch {
       setIsListening(false);
-      setVoiceError("No se pudo iniciar el micrófono. Intenta nuevamente.");
+      setVoiceError(t(language, "audio.startFailed"));
     }
-  }, [stopSpeaking]);
+  }, [language, stopSpeaking]);
 
   const toggleListening = useCallback(() => {
     if (isListening) {
@@ -374,12 +384,13 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
     } else if (isMediaRecorderSupported) {
       startAudioRecording();
     } else {
-      setVoiceError("Tu navegador no admite micrófono. Escribe o toca una sugerencia abajo.");
+      setVoiceError(t(language, "audio.noMic"));
     }
   }, [
     isListening,
     isMediaRecorderSupported,
     isSpeechApiSupported,
+    language,
     preferBackendAudio,
     startAudioRecording,
     startBrowserSpeech,

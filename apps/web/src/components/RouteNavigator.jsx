@@ -1,7 +1,9 @@
+import { t } from "../i18n.js";
+
 const TRAVEL_MODES = [
-  { id: "WALK", label: "🚶 Caminando" },
-  { id: "DRIVE", label: "🚗 En auto" },
-  { id: "BICYCLE", label: "🚲 En bici" },
+  { id: "WALK", labelKey: "route.walk" },
+  { id: "DRIVE", labelKey: "route.drive" },
+  { id: "BICYCLE", labelKey: "route.bicycle" },
 ];
 
 const MANEUVER_ICONS = {
@@ -43,6 +45,7 @@ export default function RouteNavigator({
   onToggleLiveNavigation,
   onSpeakStep,
   onCloseRoute,
+  language = "es",
 }) {
   if (!destination) return null;
 
@@ -59,26 +62,27 @@ export default function RouteNavigator({
     `https://www.google.com/maps/dir/?api=1&destination=${destination.lat},${destination.lng}`;
 
   return (
-    <section className="route-panel" aria-label="Navegación paso a paso">
+    <section className="route-panel" aria-label={t(language, "route.label")}>
       <div className="route-panel__header">
         <div>
           <span className="route-panel__eyebrow">
-            {isNavigating ? "🟢 Guía en vivo activa" : "🧭 Ruta trazada"}
+            {isNavigating ? t(language, "route.live") : t(language, "route.plotted")}
           </span>
-          <h3 id="route-dialog-title">Hacia {destination.name}</h3>
+          <h3 id="route-dialog-title">{t(language, "route.toward", { name: destination.name })}</h3>
           {route ? (
             <p className="route-panel__summary">
-              {formatDistance(remainingMeters ?? route.distance_m)} · aprox. {route.duration_minutes} min
-              {route.source === "google-routes" ? " · Ruta Google Maps" : ""}
+              {formatDistance(remainingMeters ?? route.distance_m)}
+              {t(language, "route.minutes", { minutes: route.duration_minutes })}
+              {route.source === "google-routes" ? t(language, "route.google") : ""}
             </p>
           ) : null}
         </div>
         <button type="button" className="btn-secondary" onClick={onCloseRoute}>
-          ✕ Cerrar ruta
+          {t(language, "route.close")}
         </button>
       </div>
 
-      <div className="route-modes" role="group" aria-label="Modo de transporte">
+      <div className="route-modes" role="group" aria-label={t(language, "route.modes")}>
         {TRAVEL_MODES.map((mode) => (
           <button
             key={mode.id}
@@ -87,7 +91,7 @@ export default function RouteNavigator({
             onClick={() => onChangeTravelMode(mode.id)}
             disabled={isRouteLoading}
           >
-            {mode.label}
+            {t(language, mode.labelKey)}
           </button>
         ))}
       </div>
@@ -96,7 +100,7 @@ export default function RouteNavigator({
         <div
           className={`route-progress ${arrived ? "is-complete" : ""}`}
           role="progressbar"
-          aria-label="Progreso de la ruta"
+          aria-label={t(language, "route.progress")}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={progressPct}
@@ -108,7 +112,7 @@ export default function RouteNavigator({
       {isRouteLoading ? (
         <div className="route-loading">
           <span className="route-loading__spinner" aria-hidden="true" />
-          Calculando el mejor camino...
+          {t(language, "route.loading")}
         </div>
       ) : currentStep ? (
         <>
@@ -119,12 +123,19 @@ export default function RouteNavigator({
             <div className="route-current-step__body">
               <span className="route-current-step__counter">
                 {arrived
-                  ? "¡Llegaste a tu destino!"
-                  : `Paso ${activeStepIndex + 1} de ${steps.length} · ${formatDistance(currentStep.distance_m)}`}
+                  ? t(language, "route.arrived")
+                  : t(language, "route.stepCount", {
+                    current: activeStepIndex + 1,
+                    total: steps.length,
+                    distance: formatDistance(currentStep.distance_m),
+                  })}
               </span>
               <p className="route-current-step__text">
                 {arrived
-                  ? `Ya estás junto a ${destination.name} (${destination.address}).`
+                  ? t(language, "route.alreadyAt", {
+                    name: destination.name,
+                    address: destination.address,
+                  })
                   : currentStep.instruction}
               </p>
             </div>
@@ -136,7 +147,7 @@ export default function RouteNavigator({
               className={`btn-primary ${isNavigating ? "is-live-nav" : ""}`}
               onClick={onToggleLiveNavigation}
             >
-              {isNavigating ? "⏹ Pausar guía en vivo" : "▶ Iniciar ruta en vivo"}
+              {isNavigating ? t(language, "route.pause") : t(language, "route.start")}
             </button>
 
             <button
@@ -144,7 +155,7 @@ export default function RouteNavigator({
               className="btn-secondary"
               onClick={() => onSpeakStep(currentStep)}
             >
-              🔊 Leer paso
+              {t(language, "route.readStep")}
             </button>
 
             <div className="route-step-arrows">
@@ -154,7 +165,7 @@ export default function RouteNavigator({
                 disabled={activeStepIndex <= 0}
                 onClick={() => onSelectStep(activeStepIndex - 1)}
               >
-                ← Anterior
+                {t(language, "route.previous")}
               </button>
               <button
                 type="button"
@@ -162,7 +173,7 @@ export default function RouteNavigator({
                 disabled={activeStepIndex >= steps.length - 1}
                 onClick={() => onSelectStep(activeStepIndex + 1)}
               >
-                Siguiente →
+                {t(language, "route.next")}
               </button>
             </div>
           </div>
@@ -185,7 +196,7 @@ export default function RouteNavigator({
 
           <div className="route-panel__footer">
             <a href={externalUrl} target="_blank" rel="noreferrer">
-              Abrir también en Google Maps externo ↗
+              {t(language, "route.external")}
             </a>
           </div>
         </>
