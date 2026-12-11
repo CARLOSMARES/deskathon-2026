@@ -26,6 +26,10 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
   const meterCtxRef = useRef(null);
   const meterFrameRef = useRef(null);
   const autoStopTimerRef = useRef(null);
+  const silenceTimerRef = useRef(null);
+  const hasVoiceActivityRef = useRef(false);
+  const discardNextRef = useRef(false);
+  const sessionRef = useRef(0);
 
   const onFinalRef = useRef(onFinalTranscript);
   onFinalRef.current = onFinalTranscript;
@@ -51,6 +55,10 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
     if (autoStopTimerRef.current) {
       clearTimeout(autoStopTimerRef.current);
       autoStopTimerRef.current = null;
+    }
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
     }
     if (meterFrameRef.current) {
       cancelAnimationFrame(meterFrameRef.current);
@@ -121,7 +129,21 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
     [isSynthesisSupported, voiceOutputEnabled],
   );
 
-  const stopListening = useCallback(() => {
+  const stopListening = useCallback((discard = false) => {
+    discardNextRef.current = discard;
+    if (discard && recognitionRef.current) {
+      try {
+        recognitionRef.current.abort();
+      } catch {
+        // ignore abort error
+      }
+    } else if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore stop error
+      }
+    }
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
       try {
         recorderRef.current.stop();
@@ -129,20 +151,21 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
         // ignore stop error
       }
     }
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // ignore stop error
-      }
-    }
     setIsListening(false);
   }, []);
 
+  const cancelListening = useCallback(() => {
+    sessionRef.current += 1;
+    stopListening(true);
+  }, [stopListening]);
+
   const startAudioRecording = useCallback(async () => {
+    discardNextRef.current = false;
+    hasVoiceActivityRef.current = false;
+    const session = ++sessionRef.current;
     stopSpeaking();
     setVoiceError("");
-    setInterimTranscript("Habla ahora... toca el botón rojo cuando termines.");
+    setInterimTranscript("Habla ahora; buscaré automáticamente después de 5 segundos de silencio.");
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -153,6 +176,14 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
         },
       });
       streamRef.current = stream;
+
+      // El usuario pudo cancelar mientras esperábamos el permiso del micrófono.
+      if (session !== sessionRef.current || discardNextRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+        discardNextRef.current = false;
+        return;
+      }
 
       // Medidor visual en vivo para confirmar que el micrófono capta sonido
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -173,6 +204,22 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
             if (dev > maxDev) maxDev = dev;
           }
           setAudioLevel(Math.min(100, Math.round((maxDev / 64) * 100)));
+
+          if (maxDev >= 5) {
+            hasVoiceActivityRef.current = true;
+            if (silenceTimerRef.current) {
+              clearTimeout(silenceTimerRef.current);
+              silenceTimerRef.current = null;
+            }
+          } else if (hasVoiceActivityRef.current && !silenceTimerRef.current) {
+            silenceTimerRef.current = setTimeout(() => {
+              silenceTimerRef.current = null;
+              if (recorderRef.current?.state === "recording") {
+                recorderRef.current.stop();
+              }
+            }, 5000);
+          }
+
           meterFrameRef.current = requestAnimationFrame(updateMeter);
         };
         updateMeter();
@@ -192,6 +239,11 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
         setIsListening(false);
         setInterimTranscript("");
         cleanupMediaStream();
+
+        if (discardNextRef.current) {
+          discardNextRef.current = false;
+          return;
+        }
 
         const resolvedMime = recorder.mimeType || mimeType || "audio/webm";
         const rawBlob = new Blob(chunks, { type: resolvedMime });
@@ -214,6 +266,7 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
       };
 
       recorder.onerror = () => {
+        discardNextRef.current = false;
         setIsListening(false);
         setInterimTranscript("");
         cleanupMediaStream();
@@ -230,6 +283,7 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
         }
       }, 14000);
     } catch {
+      discardNextRef.current = false;
       cleanupMediaStream();
       setIsListening(false);
       setInterimTranscript("");
@@ -238,6 +292,7 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
   }, [cleanupMediaStream, stopSpeaking]);
 
   const startBrowserSpeech = useCallback(() => {
+    discardNextRef.current = false;
     const SpeechRecognition = getSpeechRecognitionCtor();
     if (!SpeechRecognition) {
       setVoiceError("Tu navegador no admite micrófono directo. Escribe o toca una sugerencia abajo.");
@@ -259,6 +314,7 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
     recognition.onstart = () => setIsListening(true);
 
     recognition.onresult = (event) => {
+      if (discardNextRef.current) return;
       let interim = "";
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         const result = event.results[i];
@@ -284,6 +340,11 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
 
     recognition.onend = () => {
       setIsListening(false);
+      if (discardNextRef.current) {
+        discardNextRef.current = false;
+        setInterimTranscript("");
+        return;
+      }
       const cleaned = finalText.trim();
       setInterimTranscript("");
       if (cleaned && onFinalRef.current) {
@@ -337,6 +398,7 @@ export function useVoiceAssistant({ onFinalTranscript, onAudioCaptured, preferBa
     voiceError,
     setVoiceError,
     toggleListening,
+    cancelListening,
     speak,
     stopSpeaking,
   };

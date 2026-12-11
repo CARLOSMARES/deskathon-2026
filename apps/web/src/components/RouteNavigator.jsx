@@ -49,6 +49,11 @@ export default function RouteNavigator({
   const steps = route?.steps || [];
   const currentStep = steps[activeStepIndex] || steps[0];
   const maneuverIcon = arrived ? "🏁" : MANEUVER_ICONS[currentStep?.maneuver] || "↑";
+  const progressPct = arrived
+    ? 100
+    : steps.length > 1
+      ? Math.round((activeStepIndex / (steps.length - 1)) * 100)
+      : 0;
   const externalUrl =
     destination.google_maps_uri ||
     `https://www.google.com/maps/dir/?api=1&destination=${destination.lat},${destination.lng}`;
@@ -60,7 +65,7 @@ export default function RouteNavigator({
           <span className="route-panel__eyebrow">
             {isNavigating ? "🟢 Guía en vivo activa" : "🧭 Ruta trazada"}
           </span>
-          <h3>Hacia {destination.name}</h3>
+          <h3 id="route-dialog-title">Hacia {destination.name}</h3>
           {route ? (
             <p className="route-panel__summary">
               {formatDistance(remainingMeters ?? route.distance_m)} · aprox. {route.duration_minutes} min
@@ -87,8 +92,24 @@ export default function RouteNavigator({
         ))}
       </div>
 
+      {!isRouteLoading ? (
+        <div
+          className={`route-progress ${arrived ? "is-complete" : ""}`}
+          role="progressbar"
+          aria-label="Progreso de la ruta"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progressPct}
+        >
+          <div className="route-progress__fill" style={{ width: `${progressPct}%` }} />
+        </div>
+      ) : null}
+
       {isRouteLoading ? (
-        <div className="route-loading">Calculando el mejor camino en Google Maps...</div>
+        <div className="route-loading">
+          <span className="route-loading__spinner" aria-hidden="true" />
+          Calculando el mejor camino...
+        </div>
       ) : currentStep ? (
         <>
           <div className={`route-current-step ${arrived ? "is-arrived" : ""}`}>

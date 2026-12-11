@@ -1,3 +1,21 @@
+function PlaceSkeleton() {
+  return (
+    <div className="place-skeleton" aria-hidden="true">
+      <div className="skeleton-row">
+        <span className="skeleton-pill skeleton-pill--sm" />
+        <span className="skeleton-pill skeleton-pill--xs" />
+      </div>
+      <span className="skeleton-line skeleton-line--title" />
+      <span className="skeleton-line skeleton-line--meta" />
+      <span className="skeleton-line skeleton-line--body" />
+      <div className="skeleton-row">
+        <span className="skeleton-pill" />
+        <span className="skeleton-pill skeleton-pill--accent" />
+      </div>
+    </div>
+  );
+}
+
 export default function PlaceList({
   places,
   selectedPlaceId,
@@ -8,8 +26,11 @@ export default function PlaceList({
 }) {
   if (isLoading) {
     return (
-      <div className="places-panel">
-        <div className="places-empty">Buscando las mejores opciones cercanas para ti...</div>
+      <div className="places-panel" aria-busy="true" aria-label="Buscando lugares cercanos">
+        <p className="places-panel__loading-label">Buscando las mejores opciones cerca de ti...</p>
+        {Array.from({ length: 4 }).map((_, index) => (
+          <PlaceSkeleton key={index} />
+        ))}
       </div>
     );
   }
@@ -18,7 +39,11 @@ export default function PlaceList({
     return (
       <div className="places-panel">
         <div className="places-empty">
-          No encontramos lugares en esta categoría. Prueba preguntando algo distinto con tu voz o elige «Todo cercano».
+          <span className="places-empty__icon" aria-hidden="true">
+            🗺️
+          </span>
+          <strong>No encontramos lugares en esta categoría</strong>
+          <p>Prueba preguntando algo distinto con tu voz o elige «Todo cercano».</p>
         </div>
       </div>
     );
@@ -26,6 +51,15 @@ export default function PlaceList({
 
   return (
     <div className="places-panel" aria-label="Lugares encontrados">
+      <div className="places-panel__header">
+        <div>
+          <span className="section-eyebrow">Cerca de ti</span>
+          <h2 className="section-title">Lugares encontrados</h2>
+        </div>
+        <span className="places-panel__badge">{places.length}</span>
+      </div>
+      <p className="places-panel__count">Ordenados por cercanía · distancia y tiempo a pie</p>
+
       {places.map((place, index) => {
         const isSelected = place.id === selectedPlaceId;
 
@@ -53,9 +87,10 @@ export default function PlaceList({
             <h3>{place.name}</h3>
 
             <div className="place-card__stats">
-              <span>📍 A {place.distance_m} m ({place.walk_minutes} min caminando)</span>
-              <span>★ {place.rating}</span>
-              {place.price_level ? <span>{place.price_level}</span> : null}
+              <span className="stat-chip">📍 A {place.distance_m} m</span>
+              <span className="stat-chip">🚶 {place.walk_minutes} min</span>
+              <span className="stat-chip">★ {place.rating}</span>
+              {place.price_level ? <span className="stat-chip">{place.price_level}</span> : null}
             </div>
 
             <p className="place-card__address">{place.address}</p>
@@ -88,4 +123,3 @@ export default function PlaceList({
     </div>
   );
 }
-

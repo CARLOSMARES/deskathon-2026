@@ -32,6 +32,14 @@ export function useGeolocation() {
       return;
     }
 
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+      setStatus("error");
+      setErrorMessage(
+        "El GPS solo funciona en https:// o en http://localhost. Abre la app en localhost o habilita HTTPS; si no, seguimos en la zona demo.",
+      );
+      return;
+    }
+
     setStatus("loading");
     setErrorMessage("");
 

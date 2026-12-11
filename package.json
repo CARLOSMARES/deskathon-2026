@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "dev": "pnpm --filter @deskathon/web dev",
-    "dev:api": ".venv/bin/python apps/api/app.py",
+    "dev:web": "pnpm --filter @deskathon/web dev",
+    "dev:api": "node scripts/dev-api.mjs",
     "dev:all": "node scripts/dev.mjs",
     "build": "pnpm --filter @deskathon/web build",
     "preview": "pnpm --filter @deskathon/web preview"

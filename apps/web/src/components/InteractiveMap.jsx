@@ -1,6 +1,29 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
 
 let googleMapsScriptPromise = null;
+
+const DARK_MAP_STYLE = [
+  { elementType: "geometry", stylers: [{ color: "#1b2434" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#1b2434" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#94a3b8" }] },
+  { featureType: "poi", elementType: "geometry", stylers: [{ color: "#22303f" }] },
+  { featureType: "poi", elementType: "labels.text.fill", stylers: [{ color: "#7c8ba1" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#2b3a4d" }] },
+  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#1b2434" }] },
+  { featureType: "road", elementType: "labels.text.fill", stylers: [{ color: "#cbd5e1" }] },
+  { featureType: "transit", elementType: "geometry", stylers: [{ color: "#26384a" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#0f2136" }] },
+  { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#5b7ea4" }] },
+];
+
+const LIGHT_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const DARK_TILES = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+const LIGHT_TILE_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+const DARK_TILE_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>';
 
 function loadGoogleMapsApi(apiKey) {
   if (!apiKey) return Promise.reject(new Error("Missing Google Maps API key"));
@@ -50,9 +73,40 @@ function escapeHtml(value = "") {
     .replace(/"/g, "&quot;");
 }
 
+function placePopupHtml(place) {
+  return `<div style="font-family:Inter,sans-serif;max-width:220px;line-height:1.4;">
+    <strong style="font-size:14px;">${escapeHtml(place.name)}</strong><br/>
+    <span style="font-size:12px;opacity:0.75;">${escapeHtml(place.address)}</span><br/>
+    <span style="font-size:12px;">📍 ${place.distance_m} m (${place.walk_minutes} min)</span>
+  </div>`;
+}
+
+function createPlaceIcon(place) {
+  const color = place.category_color || "#2563eb";
+  return L.divIcon({
+    className: "leaflet-place-icon",
+    html: `<span class="leaflet-place-pin" style="--pin-color:${escapeHtml(color)}">${escapeHtml(
+      place.category_icon || "📍",
+    )}</span>`,
+    iconSize: [34, 34],
+    iconAnchor: [17, 34],
+    popupAnchor: [0, -30],
+  });
+}
+
+function createUserIcon() {
+  return L.divIcon({
+    className: "leaflet-user-icon",
+    html: '<span class="leaflet-user-pulse"></span><span class="leaflet-user-dot"></span>',
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+  });
+}
+
 /**
- * Mapa interactivo integrado con Google Maps JS API acorde a la ubicación actual (`origin`),
- * los lugares encontrados (`places`) y la ruta trazada paso a paso (`activeRoute`).
+ * Mapa interactivo de lugares cercanos y ruta paso a paso.
+ * - Usa Google Maps JS API si hay API key configurada.
+ * - Si no hay key, usa Leaflet + OpenStreetMap centrado en la ubicación real (GPS).
  */
 export default function InteractiveMap({
   origin,
@@ -63,9 +117,14 @@ export default function InteractiveMap({
   activeRoute = null,
   isNavigating = false,
   googleMapsApiKey = "",
+  theme = "light",
+  geoStatus = "demo",
+  onUseMyLocation,
 }) {
-  const [zoom, setZoom] = useState(1);
-  const [mapsStatus, setMapsStatus] = useState("idle"); // "idle" | "ready" | "fallback"
+  const isDark = theme === "dark";
+  const [mapsStatus, setMapsStatus] = useState(
+    googleMapsApiKey ? "idle" : "leaflet",
+  );
 
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
@@ -74,13 +133,26 @@ export default function InteractiveMap({
   const routeCasingRef = useRef(null);
   const routeLineRef = useRef(null);
   const infoWindowRef = useRef(null);
+
+  const leafletContainerRef = useRef(null);
+  const leafletMapRef = useRef(null);
+  const leafletTileRef = useRef(null);
+  const leafletUserMarkerRef = useRef(null);
+  const leafletPlacesLayerRef = useRef(null);
+  const leafletPlaceMarkersRef = useRef(new Map());
+  const leafletRouteLayerRef = useRef(null);
+
   const onSelectRef = useRef(onSelectPlace);
   onSelectRef.current = onSelectPlace;
+  const originRef = useRef(origin);
+  originRef.current = origin;
+  const isDarkRef = useRef(isDark);
+  isDarkRef.current = isDark;
 
-  // Inicializar Google Maps cuando hay API key
+  // Inicializar Google Maps cuando hay API key.
   useEffect(() => {
     if (!googleMapsApiKey) {
-      setMapsStatus("fallback");
+      setMapsStatus("leaflet");
       return;
     }
 
@@ -99,10 +171,10 @@ export default function InteractiveMap({
           });
           infoWindowRef.current = new maps.InfoWindow();
         }
-        setMapsStatus("ready");
+        setMapsStatus("google");
       })
       .catch(() => {
-        if (!cancelled) setMapsStatus("fallback");
+        if (!cancelled) setMapsStatus("leaflet");
       });
 
     return () => {
@@ -110,9 +182,89 @@ export default function InteractiveMap({
     };
   }, [googleMapsApiKey, origin.lat, origin.lng]);
 
-  // Marcador del usuario y pines de lugares
+  // Estilo visual de Google Maps según el tema.
   useEffect(() => {
-    if (mapsStatus !== "ready" || !mapInstanceRef.current || !window.google?.maps) return;
+    if (mapsStatus !== "google" || !mapInstanceRef.current) return;
+    mapInstanceRef.current.setOptions({ styles: isDark ? DARK_MAP_STYLE : null });
+  }, [mapsStatus, isDark]);
+
+  // Inicializar Leaflet (sin API key) centrado en la ubicación del usuario.
+  useEffect(() => {
+    if (mapsStatus !== "leaflet" || !leafletContainerRef.current) return;
+    if (leafletMapRef.current) return;
+
+    const map = L.map(leafletContainerRef.current, {
+      center: [originRef.current.lat, originRef.current.lng],
+      zoom: 15,
+      zoomControl: true,
+      attributionControl: true,
+    });
+
+    leafletTileRef.current = L.tileLayer(
+      isDarkRef.current ? DARK_TILES : LIGHT_TILES,
+      {
+        maxZoom: 19,
+        attribution: isDarkRef.current ? DARK_TILE_ATTRIBUTION : LIGHT_TILE_ATTRIBUTION,
+      },
+    ).addTo(map);
+
+    leafletMapRef.current = map;
+    setTimeout(() => map.invalidateSize(), 0);
+
+    let observer = null;
+    if (typeof ResizeObserver !== "undefined" && leafletContainerRef.current) {
+      observer = new ResizeObserver(() => map.invalidateSize());
+      observer.observe(leafletContainerRef.current);
+    }
+
+    return () => {
+      if (observer) observer.disconnect();
+      map.remove();
+      leafletMapRef.current = null;
+      leafletTileRef.current = null;
+      leafletUserMarkerRef.current = null;
+      leafletPlacesLayerRef.current = null;
+      leafletPlaceMarkersRef.current.clear();
+      leafletRouteLayerRef.current = null;
+    };
+  }, [mapsStatus]);
+
+  // Reajustar Google Maps cuando cambia el tamaño (p. ej. al cambiar de pestaña en móvil).
+  useEffect(() => {
+    if (mapsStatus !== "google" || !mapContainerRef.current || !window.google?.maps) return;
+    const map = mapInstanceRef.current;
+    const element = mapContainerRef.current;
+    if (!map || !element) return;
+
+    const handleResize = () => window.google.maps.event.trigger(map, "resize");
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(handleResize) : null;
+    if (observer) observer.observe(element);
+    window.addEventListener("resize", handleResize);
+
+    return () => {
+      if (observer) observer.disconnect();
+      window.removeEventListener("resize", handleResize);
+    };
+  }, [mapsStatus]);
+
+  // Actualizar tiles de Leaflet según el tema.
+  useEffect(() => {
+    const map = leafletMapRef.current;
+    if (mapsStatus !== "leaflet" || !map) return;
+    if (leafletTileRef.current) {
+      map.removeLayer(leafletTileRef.current);
+    }
+    leafletTileRef.current = L.tileLayer(isDark ? DARK_TILES : LIGHT_TILES, {
+      maxZoom: 19,
+      attribution: isDark ? DARK_TILE_ATTRIBUTION : LIGHT_TILE_ATTRIBUTION,
+    }).addTo(map);
+    leafletTileRef.current.bringToBack();
+  }, [mapsStatus, isDark]);
+
+  // Google Maps: marcador del usuario y pines de lugares.
+  useEffect(() => {
+    if (mapsStatus !== "google" || !mapInstanceRef.current || !window.google?.maps) return;
 
     const maps = window.google.maps;
     const map = mapInstanceRef.current;
@@ -168,18 +320,94 @@ export default function InteractiveMap({
     if (isNavigating) {
       map.panTo(originLatLng);
     } else if (!activeRoute?.path?.length) {
-      if (places.length > 0) {
+      if (origin.isLiveGps) {
+        map.setCenter(originLatLng);
+        map.setZoom(16);
+      } else if (places.length > 0) {
         map.fitBounds(bounds, 55);
       } else {
         map.setCenter(originLatLng);
         map.setZoom(15);
       }
     }
-  }, [mapsStatus, origin.lat, origin.lng, origin.label, places, activeRoute, isNavigating]);
+  }, [
+    mapsStatus,
+    origin.lat,
+    origin.lng,
+    origin.label,
+    origin.isLiveGps,
+    places,
+    activeRoute,
+    isNavigating,
+  ]);
 
-  // Dibujar ruta trazada en Google Maps (polilínea estilo Google Maps)
+  // Leaflet: marcador del usuario, pines de lugares y encuadre.
   useEffect(() => {
-    if (mapsStatus !== "ready" || !mapInstanceRef.current || !window.google?.maps) return;
+    if (mapsStatus !== "leaflet" || !leafletMapRef.current) return;
+
+    const map = leafletMapRef.current;
+    const originLatLng = [origin.lat, origin.lng];
+
+    if (!leafletUserMarkerRef.current) {
+      leafletUserMarkerRef.current = L.marker(originLatLng, {
+        icon: createUserIcon(),
+        title: origin.label || "Tu ubicación",
+        zIndexOffset: 1000,
+      }).addTo(map);
+    } else {
+      leafletUserMarkerRef.current.setLatLng(originLatLng);
+    }
+
+    if (!leafletPlacesLayerRef.current) {
+      leafletPlacesLayerRef.current = L.layerGroup().addTo(map);
+    }
+    const placesLayer = leafletPlacesLayerRef.current;
+    placesLayer.clearLayers();
+    leafletPlaceMarkersRef.current.clear();
+
+    const bounds = L.latLngBounds([originLatLng]);
+    places.forEach((place) => {
+      const pos = [place.lat, place.lng];
+      bounds.extend(pos);
+
+      const marker = L.marker(pos, {
+        icon: createPlaceIcon(place),
+        title: place.name,
+      });
+      marker.bindPopup(placePopupHtml(place));
+      marker.on("click", () => {
+        if (onSelectRef.current) onSelectRef.current(place.id);
+      });
+      marker.addTo(placesLayer);
+      leafletPlaceMarkersRef.current.set(place.id, marker);
+    });
+
+    if (isNavigating) {
+      map.setView(originLatLng, 17);
+    } else if (!activeRoute?.path?.length) {
+      if (origin.isLiveGps) {
+        // Con GPS real, el mapa siempre se centra en el usuario.
+        map.setView(originLatLng, 16);
+      } else if (places.length > 0) {
+        map.fitBounds(bounds, { padding: [45, 45], maxZoom: 16 });
+      } else {
+        map.setView(originLatLng, 15);
+      }
+    }
+  }, [
+    mapsStatus,
+    origin.lat,
+    origin.lng,
+    origin.label,
+    origin.isLiveGps,
+    places,
+    activeRoute,
+    isNavigating,
+  ]);
+
+  // Google Maps: dibujar la ruta.
+  useEffect(() => {
+    if (mapsStatus !== "google" || !mapInstanceRef.current || !window.google?.maps) return;
 
     const maps = window.google.maps;
     const map = mapInstanceRef.current;
@@ -223,9 +451,44 @@ export default function InteractiveMap({
     }
   }, [mapsStatus, activeRoute, isNavigating]);
 
-  // InfoWindow del lugar seleccionado
+  // Leaflet: dibujar la ruta.
   useEffect(() => {
-    if (mapsStatus !== "ready" || !mapInstanceRef.current || !infoWindowRef.current) return;
+    if (mapsStatus !== "leaflet" || !leafletMapRef.current) return;
+
+    const map = leafletMapRef.current;
+    if (!leafletRouteLayerRef.current) {
+      leafletRouteLayerRef.current = L.layerGroup().addTo(map);
+    }
+    const routeLayer = leafletRouteLayerRef.current;
+    routeLayer.clearLayers();
+
+    const path = activeRoute?.path;
+    if (!path || path.length < 2) return;
+
+    const latLngs = path.map((pt) => [pt.lat, pt.lng]);
+    L.polyline(latLngs, {
+      color: "#1e3a8a",
+      weight: 8,
+      opacity: 0.9,
+      lineCap: "round",
+      lineJoin: "round",
+    }).addTo(routeLayer);
+    L.polyline(latLngs, {
+      color: "#3b82f6",
+      weight: 4,
+      opacity: 1,
+      lineCap: "round",
+      lineJoin: "round",
+    }).addTo(routeLayer);
+
+    if (!isNavigating) {
+      map.fitBounds(L.latLngBounds(latLngs), { padding: [50, 50], maxZoom: 17 });
+    }
+  }, [mapsStatus, activeRoute, isNavigating]);
+
+  // Google Maps: InfoWindow del lugar seleccionado.
+  useEffect(() => {
+    if (mapsStatus !== "google" || !mapInstanceRef.current || !infoWindowRef.current) return;
 
     const marker = placeMarkersRef.current.get(selectedPlaceId);
     const place = places.find((p) => p.id === selectedPlaceId);
@@ -234,51 +497,32 @@ export default function InteractiveMap({
       return;
     }
 
-    infoWindowRef.current.setContent(
-      `<div style="font-family:Inter,sans-serif;max-width:220px;line-height:1.4;">
-        <strong style="font-size:14px;">${escapeHtml(place.name)}</strong><br/>
-        <span style="color:#475569;font-size:12px;">${escapeHtml(place.address)}</span><br/>
-        <span style="color:#1e293b;font-size:12px;">📍 ${place.distance_m} m (${place.walk_minutes} min)</span>
-      </div>`,
-    );
+    infoWindowRef.current.setContent(placePopupHtml(place));
     infoWindowRef.current.open({ anchor: marker, map: mapInstanceRef.current });
   }, [mapsStatus, places, selectedPlaceId, isNavigating]);
 
-  const projectPoint = useMemo(() => {
-    const baseSpanDeg = 0.0052 / zoom;
-    return (lat, lng) => {
-      const dx = (lng - origin.lng) / baseSpanDeg;
-      const dy = -(lat - origin.lat) / baseSpanDeg;
-      return {
-        xPct: Math.min(92, Math.max(8, 50 + dx * 40)),
-        yPct: Math.min(90, Math.max(10, 50 + dy * 40)),
-      };
-    };
-  }, [origin.lat, origin.lng, zoom]);
-
-  const plottedPlaces = useMemo(
-    () => places.map((place) => ({ ...place, ...projectPoint(place.lat, place.lng) })),
-    [places, projectPoint],
-  );
-
-  const svgRoutePoints = useMemo(() => {
-    if (!activeRoute?.path?.length) return "";
-    return activeRoute.path
-      .map((pt) => {
-        const { xPct, yPct } = projectPoint(pt.lat, pt.lng);
-        return `${(xPct / 100) * 400},${(yPct / 100) * 320}`;
-      })
-      .join(" ");
-  }, [activeRoute, projectPoint]);
+  // Leaflet: abrir popup del lugar seleccionado.
+  useEffect(() => {
+    if (mapsStatus !== "leaflet") return;
+    const marker = leafletPlaceMarkersRef.current.get(selectedPlaceId);
+    if (marker) {
+      marker.openPopup();
+    }
+  }, [mapsStatus, places, selectedPlaceId]);
 
   const selectedPlace = places.find((p) => p.id === selectedPlaceId) || null;
 
-  function handleRecenterGoogleMap() {
-    if (mapsStatus === "ready" && mapInstanceRef.current) {
+  function handleRecenterMap() {
+    if (!origin.isLiveGps && onUseMyLocation) {
+      onUseMyLocation();
+    }
+    if (mapsStatus === "google" && mapInstanceRef.current) {
       mapInstanceRef.current.panTo({ lat: origin.lat, lng: origin.lng });
-      mapInstanceRef.current.setZoom(isNavigating ? 17 : 15);
-    } else {
-      setZoom(1);
+      mapInstanceRef.current.setZoom(isNavigating ? 17 : 16);
+      return;
+    }
+    if (mapsStatus === "leaflet" && leafletMapRef.current) {
+      leafletMapRef.current.setView([origin.lat, origin.lng], isNavigating ? 17 : 16);
     }
   }
 
@@ -286,107 +530,40 @@ export default function InteractiveMap({
     <div className="map-panel">
       <div className="map-panel__header">
         <div>
-          <h3>{mapsStatus === "ready" ? "Google Maps en vivo" : "Mapa cercano"}</h3>
+          <h3>{mapsStatus === "google" ? "Google Maps en vivo" : "Mapa de tu ubicación"}</h3>
           <span className="map-panel__subtitle">
-            {origin.label} · {places.length} {places.length === 1 ? "lugar" : "lugares"}
+            {origin.isLiveGps ? "📡 GPS en vivo · " : "🧪 Ubicación demo · "}
+            {origin.lat.toFixed(5)}, {origin.lng.toFixed(5)} · {places.length}{" "}
+            {places.length === 1 ? "lugar" : "lugares"}
           </span>
         </div>
         <div className="map-controls" aria-label="Controles del mapa">
-          {mapsStatus !== "ready" ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.3).toFixed(2))))}
-                aria-label="Acercar mapa"
-                title="Acercar"
-              >
-                +
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.3).toFixed(2))))}
-                aria-label="Alejar mapa"
-                title="Alejar"
-              >
-                −
-              </button>
-            </>
+          {!origin.isLiveGps ? (
+            <button
+              type="button"
+              onClick={onUseMyLocation}
+              disabled={geoStatus === "loading" || !onUseMyLocation}
+              title="Usar mi ubicación real"
+            >
+              {geoStatus === "loading" ? "Ubicando..." : "📡 Usar mi ubicación"}
+            </button>
           ) : null}
-          <button type="button" onClick={handleRecenterGoogleMap} title="Centrar en tu ubicación">
-            Mi punto
+          <button type="button" onClick={handleRecenterMap} title="Centrar en tu ubicación">
+            📍 Mi punto
           </button>
         </div>
       </div>
 
-      {/* Contenedor de Google Maps JS API */}
       <div
         ref={mapContainerRef}
-        className={`gmap-container ${mapsStatus === "ready" ? "is-visible" : "is-hidden"}`}
+        className={`gmap-container ${mapsStatus === "google" ? "" : "is-hidden"}`}
         aria-label="Mapa de Google Maps con lugares cercanos y ruta"
       />
-
-      {/* Respaldo SVG cuando no hay Google Maps JS */}
-      {mapsStatus !== "ready" ? (
-        <div className="map-canvas" role="region" aria-label="Mapa visual de lugares cercanos">
-          <svg className="map-grid" viewBox="0 0 400 320" preserveAspectRatio="none" aria-hidden="true">
-            <rect width="400" height="320" fill="#eef4fb" />
-            <path d="M0 80 H400 M0 160 H400 M0 240 H400" stroke="#dbe7f5" strokeWidth="6" />
-            <path d="M100 0 V320 M200 0 V320 M300 0 V320" stroke="#dbe7f5" strokeWidth="6" />
-            <path d="M0 290 L400 40" stroke="#e2ecf8" strokeWidth="8" />
-            <circle cx="200" cy="160" r={54 * zoom} fill="none" stroke="#93c5fd" strokeDasharray="5 5" />
-            <circle cx="200" cy="160" r={108 * zoom} fill="none" stroke="#bfdbfe" strokeDasharray="5 5" />
-            {svgRoutePoints ? (
-              <>
-                <polyline
-                  points={svgRoutePoints}
-                  fill="none"
-                  stroke="#1e3a8a"
-                  strokeWidth="7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <polyline
-                  points={svgRoutePoints}
-                  fill="none"
-                  stroke="#3b82f6"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </>
-            ) : null}
-          </svg>
-
-          <div className="map-scale-label">Radio aprox. {Math.round(500 / zoom)} m</div>
-
-          <div className="user-pin" style={{ left: "50%", top: "50%" }} title="Tu ubicación">
-            <span className="user-pin__pulse" />
-            <span className="user-pin__dot" />
-            <span className="user-pin__tag">Tú</span>
-          </div>
-
-          {plottedPlaces.map((place) => {
-            const isSelected = place.id === selectedPlaceId;
-            return (
-              <button
-                key={place.id}
-                type="button"
-                className={`place-pin ${isSelected ? "is-selected" : ""}`}
-                style={{
-                  left: `${place.xPct}%`,
-                  top: `${place.yPct}%`,
-                  "--pin-color": place.category_color || "#2563eb",
-                }}
-                onClick={() => onSelectPlace(place.id)}
-                aria-label={`${place.name}, a ${place.distance_m} metros`}
-              >
-                <span className="place-pin__bubble">{place.category_icon || "📍"}</span>
-                <span className="place-pin__label">{place.name}</span>
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
+      <div
+        ref={leafletContainerRef}
+        className={`leaflet-map ${mapsStatus === "leaflet" ? "" : "is-hidden"}`}
+        aria-label="Mapa de tu ubicación con lugares cercanos y ruta"
+      />
 
       {selectedPlace ? (
         <div className="map-selected-bar">

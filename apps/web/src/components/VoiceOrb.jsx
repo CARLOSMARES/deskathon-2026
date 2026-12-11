@@ -1,40 +1,44 @@
 import { QUICK_VOICE_PROMPTS } from "@deskathon/shared-js";
+import SmartSearchBar from "./SmartSearchBar.jsx";
+
+const EQ_BARS = [0.5, 0.85, 1, 0.65, 0.9, 0.45, 0.75];
 
 export default function VoiceOrb({
   inputText,
   onInputTextChange,
   onSubmitQuery,
+  onOpenVoice,
   isListening,
   isLoading,
   audioLevel = 0,
   interimTranscript,
   voiceError,
   isRecognitionSupported,
-  onToggleListening,
+  places = [],
 }) {
-  function handleFormSubmit(event) {
-    event.preventDefault();
-    const cleaned = inputText.trim();
-    if (!cleaned || isLoading) return;
-    onSubmitQuery(cleaned);
-  }
-
   return (
     <section className="voice-hero" aria-label="Búsqueda por voz">
       <div className="voice-hero__top">
         <div className="voice-orb-wrap">
-          <button
-            type="button"
-            className={`voice-orb ${isListening ? "is-listening" : ""} ${isLoading ? "is-loading" : ""}`}
-            onClick={onToggleListening}
-            aria-label={isListening ? "Detener micrófono" : "Hablar para buscar lugares cercanos"}
-            disabled={isLoading}
-          >
-            <span className="voice-orb__ring" aria-hidden="true" />
-            <span className="voice-orb__icon" aria-hidden="true">
-              {isListening ? "⏹" : "🎙️"}
+          <div className="voice-orb-stack">
+            <button
+              type="button"
+              className={`voice-orb ${isListening ? "is-listening" : ""} ${isLoading ? "is-loading" : ""}`}
+              onClick={onOpenVoice}
+              aria-label="Abrir asistente de voz"
+              aria-haspopup="dialog"
+              disabled={isLoading}
+            >
+              <span className="voice-orb__ring" aria-hidden="true" />
+              <span className="voice-orb__icon" aria-hidden="true">
+                🎙️
+              </span>
+            </button>
+            <span className="voice-orb__label">
+              {isListening ? "Escuchando..." : "Toca para hablar"}
             </span>
-          </button>
+          </div>
+
           <div className="voice-orb__copy">
             <h2>
               {isListening
@@ -47,32 +51,39 @@ export default function VoiceOrb({
               {isListening
                 ? interimTranscript || "Habla con naturalidad, por ejemplo: «Necesito una farmacia abierta»"
                 : isRecognitionSupported
-                  ? "Toca el micrófono y pregunta como si hablaras con una persona."
-                  : "Escribe lo que necesitas o toca una opción rápida aquí abajo."}
+                  ? "Toca el micrófono y se abrirá el asistente de voz. También puedes escribir abajo."
+                  : "Escribe lo que necesitas con la búsqueda inteligente o toca una opción rápida."}
             </p>
+
             {isListening ? (
-              <div className="mic-meter" aria-label="Nivel de micrófono">
-                <div className="mic-meter__fill" style={{ width: `${Math.max(8, audioLevel)}%` }} />
+              <div className="voice-eq" aria-hidden="true">
+                {EQ_BARS.map((weight, index) => (
+                  <span
+                    key={index}
+                    className="voice-eq__bar"
+                    style={{
+                      height: `${Math.max(18, Math.round((audioLevel || 22) * weight))}%`,
+                      animationDelay: `${index * 0.09}s`,
+                    }}
+                  />
+                ))}
               </div>
             ) : null}
           </div>
         </div>
 
-        <form className="voice-input-bar" onSubmit={handleFormSubmit}>
-          <input
-            type="text"
-            value={isListening && interimTranscript ? interimTranscript : inputText}
-            onChange={(e) => onInputTextChange(e.target.value)}
-            placeholder="Ej. «¿Dónde hay un café tranquilo con wifi?»"
-            aria-label="Escribe lo que buscas cerca de ti"
-            disabled={isListening}
-          />
-          <button type="submit" disabled={isLoading || isListening || !inputText.trim()}>
-            {isLoading ? "Buscando..." : "Buscar"}
-          </button>
-        </form>
+        <SmartSearchBar
+          value={inputText}
+          onChange={onInputTextChange}
+          onSubmitQuery={onSubmitQuery}
+          onOpenVoice={onOpenVoice}
+          isLoading={isLoading}
+          isListening={isListening}
+          isRecognitionSupported={isRecognitionSupported}
+          places={places}
+        />
 
-        {voiceError ? (
+        {voiceError && !isListening ? (
           <p className="voice-feedback voice-feedback--warn" role="status">
             {voiceError}
           </p>
@@ -98,4 +109,3 @@ export default function VoiceOrb({
     </section>
   );
 }
-

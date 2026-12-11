@@ -19,10 +19,15 @@ export default function AssistantBanner({
   const sourceLabel = sourceLabelMap[source] || "Modo Demo Local";
 
   return (
-    <section className="assistant-banner" aria-live="polite">
+    <section className={`assistant-banner ${isSpeaking ? "is-speaking" : ""}`} aria-live="polite">
+      <div className="assistant-banner__avatar" aria-hidden="true">
+        <span>✨</span>
+        <span className="assistant-banner__pulse" />
+      </div>
+
       <div className="assistant-banner__content">
         <div className="assistant-banner__meta">
-          <span className="assistant-badge">✨ Asistente VozMaps</span>
+          <span className="assistant-badge">Asistente VozMaps</span>
           {lastQuery ? <span className="assistant-query">“{lastQuery}”</span> : null}
           <span className={`source-pill ${isBackendConnected ? "is-api" : "is-local"}`}>
             {sourceLabel}
@@ -47,4 +52,3 @@ export default function AssistantBanner({
     </section>
   );
 }
-
