@@ -3,6 +3,9 @@ const messages = {
     "app.description": "Tu mapa inteligente por voz, fácil y sin complicaciones",
     "app.welcome": "Hola, dime qué necesitas cerca de ti. Por ejemplo: «Necesito una farmacia abierta» o «Un café tranquilo».",
     "app.language": "Idioma",
+    "language.system": "Sistema",
+    "language.spanish": "Español",
+    "language.english": "Inglés",
     "language.unavailable": "Could not translate the interface to {language}; showing English.",
     "app.theme.light": "Modo claro",
     "app.theme.dark": "Modo oscuro",
@@ -197,6 +200,9 @@ const messages = {
     "app.description": "Your smart voice map, easy and effortless",
     "app.welcome": "Hi, tell me what you need nearby. For example: “I need an open pharmacy” or “A quiet cafe”.",
     "app.language": "Language",
+    "language.system": "System",
+    "language.spanish": "Spanish",
+    "language.english": "English",
     "language.unavailable": "Could not translate the interface to {language}; showing English.",
     "app.theme.light": "Light mode",
     "app.theme.dark": "Dark mode",
@@ -401,7 +407,7 @@ export function normalizeLanguage(language) {
   }
 }
 
-export function getInitialLanguage() {
+export function getSystemLanguage() {
   if (typeof window === "undefined") return "es";
   const candidates = window.navigator.languages?.length
     ? window.navigator.languages

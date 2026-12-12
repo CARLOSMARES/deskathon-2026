@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PLACE_CATEGORIES, calculateDistanceMeters } from "@deskathon/shared-js";
+import { LiquiGlass } from "@liqui-design/glass";
 import AssistantBanner from "./components/AssistantBanner.jsx";
 import InstallPWA from "./components/InstallPWA.jsx";
 import InteractiveMap from "./components/InteractiveMap.jsx";
+import LanguageSwitcher from "./components/LanguageSwitcher.jsx";
 import PlaceList from "./components/PlaceList.jsx";
 import RouteNavigator from "./components/RouteNavigator.jsx";
 import VoiceModal from "./components/VoiceModal.jsx";
 import VoiceOrb from "./components/VoiceOrb.jsx";
 import { useGeolocation } from "./hooks/useGeolocation.js";
+import { useLanguage } from "./hooks/useLanguage.js";
 import { useTheme } from "./hooks/useTheme.js";
 import { useVoiceAssistant } from "./hooks/useVoiceAssistant.js";
 import {
   applyLocaleMessages,
-  getInitialLanguage,
   getTranslationSourceMessages,
   normalizeLanguage,
   t,
@@ -30,7 +32,7 @@ import {
 const CATEGORY_LIST = Object.values(PLACE_CATEGORIES);
 
 export default function App({ projectName }) {
-  const [language, setLanguage] = useState(getInitialLanguage);
+  const { language, mode: languageMode, setMode: setLanguageMode } = useLanguage();
   const [translationError, setTranslationError] = useState(false);
   const [translationRevision, setTranslationRevision] = useState(0);
   const {
@@ -218,12 +220,6 @@ export default function App({ projectName }) {
     document.querySelector('meta[name="twitter:title"]')?.setAttribute("content", document.title);
     document.querySelector('meta[name="twitter:description"]')?.setAttribute("content", description);
   }, [language, translationRevision]);
-
-  useEffect(() => {
-    const handleLanguageChange = () => setLanguage(getInitialLanguage());
-    window.addEventListener("languagechange", handleLanguageChange);
-    return () => window.removeEventListener("languagechange", handleLanguageChange);
-  }, []);
 
   useEffect(() => {
     const baseLanguage = normalizeLanguage(language).split("-")[0];
@@ -553,6 +549,12 @@ export default function App({ projectName }) {
         </div>
 
         <div className="topbar__controls">
+          <LanguageSwitcher
+            language={language}
+            mode={languageMode}
+            onChange={setLanguageMode}
+          />
+
           <button
             type="button"
             className={`pill-btn theme-toggle ${isDark ? "is-active" : ""}`}
@@ -773,7 +775,38 @@ export default function App({ projectName }) {
         </div>
       ) : null}
 
+      <button
+        type="button"
+        className="fab-voice"
+        onClick={openVoiceModal}
+        aria-label={t(language, "search.voiceOpen")}
+        title={t(language, "search.voiceOpen")}
+      >
+        <LiquiGlass
+          className="liqui-glass-host"
+          radius={999}
+          corner="round"
+          refraction={26}
+          bezel={9}
+          blur={1}
+          frost={0.1}
+          specular={0.85}
+          dispersion={0.04}
+        />
+        <span aria-hidden="true">🎙️</span>
+      </button>
+
       <nav className="mobile-nav" aria-label={t(language, "nav.label")}>
+        <LiquiGlass
+          className="liqui-glass-host"
+          radius={28}
+          refraction={60}
+          bezel={16}
+          blur={2}
+          frost={0.4}
+          saturation={1.8}
+          elevated
+        />
         <button
           type="button"
           className={`mobile-nav__btn ${mobileTab === "search" ? "is-active" : ""}`}

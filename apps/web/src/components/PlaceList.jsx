@@ -1,3 +1,4 @@
+import { LiquiGlass } from "@liqui-design/glass";
 import { t } from "../i18n.js";
 
 function PlaceSkeleton() {
@@ -72,6 +73,15 @@ export default function PlaceList({
             className={`place-card ${isSelected ? "is-selected" : ""}`}
             onClick={() => onSelectPlace(place.id)}
           >
+            <LiquiGlass
+              className="liqui-glass-host"
+              radius={20}
+              refraction={36}
+              bezel={12}
+              blur={1.5}
+              frost={0.42}
+              saturation={1.6}
+            />
             <div className="place-card__header">
               <div className="place-card__title-group">
                 <span

@@ -2,20 +2,20 @@ import { useCallback, useEffect, useState } from "react";
 
 const STORAGE_KEY = "vozmaps-theme";
 
-function getSystemTheme() {
-  if (typeof window === "undefined" || !window.matchMedia) return "light";
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
+const THEME_COLOR = {
+  dark: "#000000",
+  light: "#f4f4f6",
+};
 
 function getInitialTheme() {
-  if (typeof window === "undefined") return "light";
+  if (typeof window === "undefined") return "dark";
   try {
     const stored = window.localStorage.getItem(STORAGE_KEY);
     if (stored === "light" || stored === "dark") return stored;
   } catch {
     // localStorage no disponible
   }
-  return getSystemTheme();
+  return "dark";
 }
 
 /**
@@ -32,7 +32,7 @@ export function useTheme() {
     document.documentElement.style.colorScheme = theme;
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute("content", theme === "dark" ? "#0b1220" : "#eff6ff");
+      meta.setAttribute("content", THEME_COLOR[theme]);
     }
     try {
       window.localStorage.setItem(STORAGE_KEY, theme);

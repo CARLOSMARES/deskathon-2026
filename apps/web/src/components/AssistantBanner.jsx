@@ -1,3 +1,4 @@
+import { LiquiGlass } from "@liqui-design/glass";
 import { t } from "../i18n.js";
 
 export default function AssistantBanner({
@@ -23,6 +24,15 @@ export default function AssistantBanner({
 
   return (
     <section className={`assistant-banner ${isSpeaking ? "is-speaking" : ""}`} aria-live="polite">
+      <LiquiGlass
+        className="liqui-glass-host"
+        radius={22}
+        refraction={60}
+        bezel={16}
+        blur={2}
+        frost={0.42}
+        saturation={1.7}
+      />
       <div className="assistant-banner__avatar" aria-hidden="true">
         <span>✨</span>
         <span className="assistant-banner__pulse" />
