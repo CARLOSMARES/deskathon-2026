@@ -108,6 +108,14 @@ Abre http://localhost:8080. Para búsquedas reales configura `apps/api/.env` con
 La clave de Gemini habilita el procesamiento de audio del servidor. Si Gemini no está
 configurado, la aplicación usa el reconocimiento de voz del navegador cuando está disponible.
 
+## Despliegue en Vercel
+
+`vercel.json` configura dos servicios: `api` (Flask, en `apps/api`) y `web` (Vite, en
+`apps/web`). Las solicitudes `/api/*` se envían a la API y el resto al frontend. Configura
+`GEMINI_API_KEY`, `GEMINI_MODEL` (opcional) y `GOOGLE_MAPS_API_KEY` como variables de
+entorno del servicio `api` en Vercel. El frontend consume la API mediante rutas relativas
+`/api/*`, así que no requiere una URL de binding entre servicios.
+
 ## Idiomas y SEO
 
 El idioma se detecta automáticamente desde las preferencias del dispositivo/navegador y se actualiza si estas cambian; no hay selector ni preferencia manual que reemplace la configuración del dispositivo. Español e inglés están incluidos y los demás locales se traducen dinámicamente con Gemini. Para traducir la interfaz a esos locales, configura `GEMINI_API_KEY`; si la API no está disponible, se muestra inglés y un aviso. El locale detectado también se usa para reconocimiento de voz, transcripción, respuestas habladas, Google Places y rutas. La disponibilidad de voces y reconocimiento depende del navegador y de las voces instaladas en el dispositivo. El diálogo de ruta incluye un mapa que sigue la ubicación GPS en vivo.
