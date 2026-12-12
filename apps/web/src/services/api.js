@@ -87,7 +87,14 @@ export async function searchPlacesByVoice({
  */
 export async function searchPlacesByAudio({ audioBlob, mimeType, lat, lng, language = "es" }) {
   const formData = new FormData();
-  const extension = mimeType?.includes("ogg") ? "ogg" : mimeType?.includes("mp4") ? "m4a" : "webm";
+  const normalizedMimeType = (mimeType || "audio/webm").split(";")[0].trim().toLowerCase();
+  const extensionByMimeType = {
+    "audio/mp4": "m4a",
+    "audio/ogg": "ogg",
+    "audio/wav": "wav",
+    "audio/webm": "webm",
+  };
+  const extension = extensionByMimeType[normalizedMimeType] || "webm";
   formData.append("audio", audioBlob, `voz.${extension}`);
   formData.append("mime_type", mimeType || "audio/webm");
   formData.append("lat", String(lat));
@@ -97,7 +104,7 @@ export async function searchPlacesByAudio({ audioBlob, mimeType, lat, lng, langu
   const response = await fetch(API_ENDPOINTS.VOICE_AUDIO, {
     method: "POST",
     body: formData,
-    signal: AbortSignal.timeout(22000),
+    signal: AbortSignal.timeout(75000),
   });
 
   const data = await response.json().catch(() => ({}));

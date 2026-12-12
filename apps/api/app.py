@@ -486,7 +486,7 @@ def voice_audio():
     if "audio" in request.files:
         uploaded = request.files["audio"]
         audio_bytes = uploaded.read()
-        mime_type = uploaded.mimetype or request.form.get("mime_type") or "audio/webm"
+        mime_type = request.form.get("mime_type") or uploaded.mimetype or "audio/webm"
         raw_lat = request.form.get("lat")
         raw_lng = request.form.get("lng")
         raw_language = request.form.get("language")

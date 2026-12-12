@@ -174,7 +174,7 @@ export default function App({ projectName }) {
   );
 
   const voice = useVoiceAssistant({
-    preferBackendAudio: apiHealth.status === "ok",
+    preferBackendAudio: apiHealth.status === "ok" && apiHealth.gemini_configured,
     language,
     onFinalTranscript: (transcript) => {
       runVoiceSearch(transcript, voice.speak);
