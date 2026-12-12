@@ -1,0 +1,14 @@
+.git
+.venv
+venv
+node_modules
+**/node_modules
+**/.venv
+**/venv
+**/dist
+**/build
+coverage
+__pycache__
+**/__pycache__
+.env
+**/.env
