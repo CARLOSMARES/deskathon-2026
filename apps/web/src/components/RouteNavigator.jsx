@@ -57,9 +57,11 @@ export default function RouteNavigator({
     : steps.length > 1
       ? Math.round((activeStepIndex / (steps.length - 1)) * 100)
       : 0;
+  const googleTravelMode =
+    travelMode === "DRIVE" ? "driving" : travelMode === "BICYCLE" ? "bicycling" : "walking";
   const externalUrl =
     destination.google_maps_uri ||
-    `https://www.google.com/maps/dir/?api=1&destination=${destination.lat},${destination.lng}`;
+    `https://www.google.com/maps/dir/?api=1&destination=${destination.lat},${destination.lng}&travelmode=${googleTravelMode}`;
 
   return (
     <section className="route-panel" aria-label={t(language, "route.label")}>

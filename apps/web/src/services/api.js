@@ -187,10 +187,11 @@ export async function fetchRoute({
     return await response.json();
   } catch {
     const distance_m = calculateDistanceMeters(originLat, originLng, destLat, destLng);
-    const speedMps = travelMode === "DRIVE" ? 8 : travelMode === "BICYCLE" ? 4 : 1.3;
+    const mode = travelMode?.toUpperCase() || "WALK";
+    const speedMps = mode === "DRIVE" ? 8 : mode === "BICYCLE" ? 4 : 1.3;
     const duration_seconds = Math.max(60, Math.round(distance_m / speedMps));
     return {
-      travel_mode: travelMode,
+      travel_mode: mode,
       distance_m,
       duration_seconds,
       duration_minutes: Math.max(1, Math.round(duration_seconds / 60)),

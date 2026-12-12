@@ -81,6 +81,7 @@ export default function App({ projectName }) {
   const isNavigatingRef = useRef(false);
   isNavigatingRef.current = isNavigating;
   const didRequestGeoRef = useRef(false);
+  const routeRequestRef = useRef(0);
   const languageRef = useRef(language);
   languageRef.current = language;
   const lastQueryRef = useRef(lastQuery);
@@ -293,6 +294,7 @@ export default function App({ projectName }) {
     }
 
     if (routeDestination && activeRoute) {
+      const requestId = ++routeRequestRef.current;
       setIsRouteLoading(true);
       fetchRoute({
         originLat: location.lat,
@@ -302,6 +304,7 @@ export default function App({ projectName }) {
         travelMode,
         language,
       }).then((route) => {
+        if (requestId !== routeRequestRef.current) return;
         setActiveRoute(route);
         setIsRouteLoading(false);
       });
@@ -397,6 +400,7 @@ export default function App({ projectName }) {
   const handleStartRoute = useCallback(
     async (place, modeOverride = travelMode) => {
       if (!place) return;
+      const requestId = ++routeRequestRef.current;
       setSelectedPlaceId(place.id);
       setRouteDestination(place);
       setActiveStepIndex(0);
@@ -413,6 +417,7 @@ export default function App({ projectName }) {
         language,
       });
 
+      if (requestId !== routeRequestRef.current) return;
       setActiveRoute(routeData);
       setIsRouteLoading(false);
 
@@ -461,6 +466,7 @@ export default function App({ projectName }) {
   }
 
   const handleCloseRoute = useCallback(() => {
+    routeRequestRef.current += 1;
     setIsNavigating(false);
     stopWatchingLocation();
     voice.stopSpeaking();
